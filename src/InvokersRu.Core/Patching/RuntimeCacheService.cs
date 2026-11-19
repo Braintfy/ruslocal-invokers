@@ -721,6 +721,8 @@ namespace InvokersRu.Core.Patching
                 PatchService.Advance(statePath, journal, "Completed");
                 if (File.Exists(journal.QuarantinePath)) File.Delete(journal.QuarantinePath);
                 PatchJournalStore.Delete(statePath, journal.TransactionId);
+                // Still under the execution lock: keep the backup this state restores from plus one previous.
+                RuntimeCacheBackupRetention.PruneAfterCommit(statePath);
                 return new PatchApplyResult { State = state, Composition = composition, Validation = validation };
             }
             finally

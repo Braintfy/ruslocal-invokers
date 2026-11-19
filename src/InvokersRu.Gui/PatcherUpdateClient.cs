@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -29,13 +31,108 @@ internal sealed class PatcherUpdateClient : IDisposable
     internal PatcherUpdateClient(string? root = null, HttpMessageHandler? handler = null,
         byte[]? testPublicKey = null, Func<DateTimeOffset>? clock = null)
     {
-        _root = Path.GetFullPath(root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "InvokersRu", "self-update"));
+        _root = Path.GetFullPath(root ?? DefaultRoot());
         _testPublicKey = testPublicKey;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
         _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.None });
         _http.Timeout = Timeout.InfiniteTimeSpan;
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("InvokersRu-SelfUpdate/1");
+    }
+
+    // A just-downloaded or just-launched installer is younger than this and is never selected.
+    internal static readonly TimeSpan StaleDownloadMinimumAge = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan StaleDownloadRetryDelay = TimeSpan.FromMinutes(6);
+
+    internal static string DefaultRoot() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InvokersRu", "self-update");
+
+    private static bool IsDownloadDirectoryName(string name)
+        => name.Length == 32 && name.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    /// <summary>
+    /// Pure selection of leftover <c>downloads\&lt;guid&gt;</c> directories. Keeps the directory of the
+    /// installer that is pending in this process, anything not created by <see cref="DownloadAsync"/> and
+    /// anything touched within <see cref="StaleDownloadMinimumAge"/> (including future timestamps).
+    /// </summary>
+    internal static IReadOnlyList<string> SelectStaleDownloads(
+        IEnumerable<(string Name, DateTime LastWriteUtc)> entries, DateTime nowUtc, string? keepName = null)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        return entries
+            .Where(entry => IsDownloadDirectoryName(entry.Name)
+                && !string.Equals(entry.Name, keepName, StringComparison.OrdinalIgnoreCase)
+                && nowUtc - entry.LastWriteUtc >= StaleDownloadMinimumAge)
+            .Select(entry => entry.Name)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Deletes leftover downloaded installers. A running Setup or the pending installer of this process holds
+    /// a handle without delete sharing, so such a file is skipped and counted as remaining. Never throws for
+    /// ordinary file-system problems.
+    /// </summary>
+    internal static (int Deleted, int Remaining) DeleteStaleDownloads(string? root = null,
+        string? keepInstallerPath = null, DateTime? nowUtc = null)
+    {
+        try
+        {
+            string downloads = Path.Combine(Path.GetFullPath(root ?? DefaultRoot()), "downloads");
+            if (!Directory.Exists(downloads)) return (0, 0);
+            AssertNoReparsePath(downloads);
+            string? keepName = null;
+            if (!string.IsNullOrEmpty(keepInstallerPath))
+            {
+                string keepDirectory = Path.GetDirectoryName(Path.GetFullPath(keepInstallerPath)) ?? string.Empty;
+                if (string.Equals(Path.GetDirectoryName(keepDirectory), downloads, StringComparison.OrdinalIgnoreCase))
+                    keepName = Path.GetFileName(keepDirectory);
+            }
+
+            var entries = new List<(string Name, DateTime LastWriteUtc)>();
+            foreach (string directory in Directory.EnumerateDirectories(downloads))
+            {
+                var info = new DirectoryInfo(directory);
+                if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                DateTime newest = info.LastWriteTimeUtc;
+                foreach (FileInfo file in info.EnumerateFiles())
+                    if (file.LastWriteTimeUtc > newest) newest = file.LastWriteTimeUtc;
+                entries.Add((info.Name, newest));
+            }
+
+            int deleted = 0;
+            IReadOnlyList<string> stale = SelectStaleDownloads(entries, nowUtc ?? DateTime.UtcNow, keepName);
+            foreach (string name in stale)
+                if (TryDeleteDownloadDirectory(Path.Combine(downloads, name))) deleted++;
+            int remaining = entries.Count(entry => IsDownloadDirectoryName(entry.Name)) - deleted;
+            return (deleted, remaining);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or InvalidDataException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return (0, 0);
+        }
+    }
+
+    private static bool TryDeleteDownloadDirectory(string directory)
+    {
+        try
+        {
+            var info = new DirectoryInfo(directory);
+            if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0
+                || info.EnumerateDirectories().Any()) return false;
+            foreach (FileInfo file in info.EnumerateFiles())
+                if ((file.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            foreach (FileInfo file in info.EnumerateFiles())
+                file.Delete(); // Fails while Setup runs from it or while a pending handle is open.
+            info.Delete(recursive: false);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or System.Security.SecurityException)
+        {
+            return false;
+        }
     }
 
     internal async Task<VerifiedPatcherUpdate> CheckAsync(CancellationToken cancellationToken = default)

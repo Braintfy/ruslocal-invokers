@@ -181,7 +181,11 @@ internal sealed class MainForm : Form
         };
         _applyButton.Click += async (_, _) => await ApplyOrRecoverAsync();
         _restoreButton.Click += async (_, _) => await RestoreAsync();
-        Shown += async (_, _) => await InitialCheckAsync();
+        Shown += async (_, _) =>
+        {
+            StartStaleDownloadCleanup();
+            await InitialCheckAsync();
+        };
         FormClosing += OnFormClosing;
     }
 
@@ -1322,6 +1326,8 @@ internal sealed class MainForm : Form
             if (setup == null) throw new InvalidOperationException("Windows не запустила установщик.");
             setup.Dispose();
             started = true;
+            // Older downloaded installers are no longer needed; the one just launched stays (it is also locked).
+            PatcherUpdateClient.DeleteStaleDownloads(keepInstallerPath: _pendingInstaller.Path);
         }
         catch (Exception exception) when (IsExpectedOperationException(exception)
             || exception is System.Net.Http.HttpRequestException or OperationCanceledException
@@ -1336,6 +1342,27 @@ internal sealed class MainForm : Form
         finally { SetBusy(false, string.Empty); }
         if (started) Close(); // Release the running mutex by exiting normally, never kill other applications.
         return started;
+    }
+
+    private void StartStaleDownloadCleanup()
+    {
+        // Leftover self-update installers from earlier sessions. Setup that just updated this patcher may still be
+        // running from its download folder; that file is locked and too young, so it is retried once later.
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                (int _, int remaining) = PatcherUpdateClient.DeleteStaleDownloads(
+                    keepInstallerPath: Volatile.Read(ref _pendingInstaller)?.Path);
+                if (remaining == 0) return;
+                await Task.Delay(PatcherUpdateClient.StaleDownloadRetryDelay).ConfigureAwait(false);
+                PatcherUpdateClient.DeleteStaleDownloads(keepInstallerPath: Volatile.Read(ref _pendingInstaller)?.Path);
+            }
+            catch (Exception exception) when (IsExpectedOperationException(exception))
+            {
+                // Disk cleanup is best effort and must never disturb the patcher.
+            }
+        });
     }
 
     private void OpenVerifiedPatcherPage()

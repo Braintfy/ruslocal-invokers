@@ -15,6 +15,19 @@ and previous-directory reuse are disabled; a pre-install guard rejects `/DIR`
 overrides, known Invokers game/cache roots, and existing junction/symlink path
 components, including during silent installs.
 
+Setup deletes only files that earlier versions left in the fixed directory
+(`[InstallDelete]`: the 2.x preview files and old versioned
+`mscordaccore_amd64_amd64_*.dll` copies). The uninstaller refuses to run while
+a patcher window is open. If a translation is recorded as installed, it asks
+(default: yes) to run the patcher's own `cache-restore` before removal. After a
+successful restore, or when no translation is recorded, it deletes
+`%LOCALAPPDATA%\InvokersRu` (signed-data cache and downloaded self-update
+installers), `%LOCALAPPDATA%\InvokersRussian` (state, journals, history and
+original-file backups) and `HKCU\Software\InvokersRu`. If the user keeps the
+translation, or the restore fails and the user does not explicitly confirm
+deletion (default: keep), only the downloaded self-update installers are
+removed. The backups and the update state needed for a later restore stay.
+
 ## Prerequisites
 
 - Windows 10 x64 build 14393 (version 1607, including Enterprise 2016 LTSC) or

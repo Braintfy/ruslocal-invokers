@@ -49,6 +49,7 @@ namespace InvokersRu.SmokeTests
                 GuiContractSmokeTests.Run(Passed.Add);
                 PatcherSelfUpdateSmokeTests.Run();
                 Passed.Add("signed EXE self-update rejects tamper, rollback, invalid URLs, truncation and unsafe handoff arguments");
+                DiskHygieneSmokeTests.Run(Passed.Add);
 #if !INVOKERSRU_MUTATION_SMOKES
                 OrdinaryCoreMutationGateCheck();
 #endif
