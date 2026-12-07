@@ -175,7 +175,11 @@ if ($Action -eq 'Renew') {
     $latest = if ($LatestPatcherVersion) { $LatestPatcherVersion } else { $head.latest_patcher_version }
     Step 'Подписываю тот же каталог с новым сроком'
     $signed = New-SignedRelease (Join-Path $work 'previous\ru_RU.jsonl') (Join-Path $work 'previous\compatibility.json') (Join-Path $work 'data-release') $head $notes $minimum $latest
-    if ($DryRun) { Say "Пробный выпуск $($signed.Sequence) подписан: $work\data-release. Ничего не опубликовано."; exit 0 }
+    if ($DryRun) {
+        Remove-Item -LiteralPath $script:keyRoot -Recurse -Force
+        Say "Пробный выпуск $($signed.Sequence) подписан: $work\data-release. Ничего не опубликовано."
+        exit 0
+    }
     Step "Публикую выпуск $($signed.Sequence)"
     $commit = (git -C $repo rev-parse origin/main).Trim()
     $url = Publish-DataRelease -ReleaseDirectory (Join-Path $work 'data-release') -ReleaseTag $signed.ReleaseId `
@@ -201,6 +205,7 @@ if ($Action -eq 'Publish') {
     }
     if ($DryRun) {
         $signed = New-SignedRelease $plan.enriched_catalog $plan.compatibility (Join-Path $work ('data-release-dryrun-' + [Guid]::NewGuid().ToString('N'))) $head $plan.notes_file $plan.minimum_patcher_version $plan.latest_patcher_version
+        Remove-Item -LiteralPath $script:keyRoot -Recurse -Force
         Say "Пробный выпуск $($signed.Sequence) подписан. Каталог в репозитории, git и GitHub не тронуты."
         exit 0
     }
@@ -329,11 +334,10 @@ Say "Опубликован выпуск $($head.sequence), действует �
 Step 'Ищу новые и изменённые строки'
 $baselineSha = Hash $catalogPath
 $pairs = Join-Path $work 'pairs.private.jsonl'
-if (-not (Test-Path -LiteralPath $pairs)) {
-    RuCli jobs --english $en --ukrainian $uk --translations $catalogPath --output $pairs --include-translated --per-id --include-sensitive --max-chars 100000 | Out-Null
-}
 $rebound = Join-Path $work 'catalog.rebound.jsonl'
 if (-not (Test-Path -LiteralPath $rebound)) {
+    if (Test-Path -LiteralPath $pairs) { Remove-Item -LiteralPath $pairs }
+    RuCli jobs --english $en --ukrainian $uk --translations $catalogPath --output $pairs --include-translated --per-id --include-sensitive --max-chars 100000 | Out-Null
     $rebind = (RuPy rebind --catalog $catalogPath --pairs $pairs --output $rebound) | ConvertFrom-Json
     Write-Json (Join-Path $work 'rebind-report.json') $rebind
     Remove-Item -LiteralPath $pairs
@@ -441,6 +445,25 @@ if ($older.Count -gt ($MaxProfiles - $selected.Count)) { $older = @($older | Sel
 $certifyDir = Join-Path $work 'certify'
 if (Test-Path -LiteralPath $certifyDir) { Remove-Item -LiteralPath $certifyDir -Recurse -Force }
 New-Item -ItemType Directory -Path $certifyDir | Out-Null
+
+# Keep only the history variants that some certified game version can still use; otherwise every
+# Ukrainian hint change adds a variant and the catalog grows past the signed-update caps.
+$keepKeys = Join-Path $certifyDir 'keep-keys.tsv'
+foreach ($entry in @($older + $selected)) {
+    $entryPairs = Join-Path $certifyDir 'pairs.private.jsonl'
+    RuCli jobs --english (Join-Path $entry.FullName 'dl_en_US.bin') --ukrainian (Join-Path $entry.FullName 'dl_uk_UA.bin') --translations $plain `
+        --output $entryPairs --include-translated --per-id --include-sensitive --max-chars 100000 | Out-Null
+    RuPy keep-keys --pairs $entryPairs --output $keepKeys | Out-Null
+    Remove-Item -LiteralPath $entryPairs
+}
+$pruned = Join-Path $work 'ru_RU.enriched.pruned.jsonl'
+if (Test-Path -LiteralPath $pruned) { Remove-Item -LiteralPath $pruned }
+$pruneReport = (RuPy prune-history --catalog $enriched --keep $keepKeys --output $pruned) | ConvertFrom-Json
+Remove-Item -LiteralPath $keepKeys, $enriched
+Move-Item -LiteralPath $pruned -Destination $enriched
+$enrichedSha = Hash $enriched
+Say ("История: оставлено вариантов $($pruneReport.variants_kept), убрано устаревших $($pruneReport.variants_dropped); " +
+    "размер каталога $([math]::Round($pruneReport.bytes / 1MB, 1)) МБ (предел 128 МБ).")
 $profiles = @()
 $profileSummary = @()
 foreach ($entry in @($older + $selected)) {

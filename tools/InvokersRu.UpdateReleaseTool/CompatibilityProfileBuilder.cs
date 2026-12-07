@@ -123,6 +123,17 @@ namespace InvokersRu.UpdateReleaseTool
             return result;
         }
 
+        private static byte[] CompressForVerification(byte[] catalogBytes)
+        {
+            using var output = new MemoryStream(catalogBytes.Length / 4);
+            using (var brotli = new BrotliStream(output, CompressionLevel.Optimal, leaveOpen: true))
+            {
+                brotli.Write(catalogBytes, 0, catalogBytes.Length);
+            }
+
+            return output.ToArray();
+        }
+
         private static void ValidateDistinctOutput(BuildCompatibilityRequest request)
         {
             string output = StrictIo.FullPath(request.OutputPath, "Compatibility profile array output");
@@ -407,6 +418,9 @@ namespace InvokersRu.UpdateReleaseTool
             now = new DateTimeOffset(now.Year, now.Month, now.Day, now.Hour, now.Minute, now.Second, TimeSpan.Zero);
             const string releaseId = "compatibility-profile-verification";
             string catalogSha256 = StrictIo.Sha256(catalogBytes);
+            // Model the transport the real release uses: Brotli. Declaring the catalog uncompressed would
+            // apply the compressed-transport cap to the raw bytes and reject catalogs players can install.
+            byte[] compressedCatalog = CompressForVerification(catalogBytes);
             var manifest = new SignedUpdateManifest
             {
                 Schema = 1,
@@ -427,9 +441,9 @@ namespace InvokersRu.UpdateReleaseTool
                     ArtifactId = "compatibility-profile-verification",
                     Url = "https://github.com/Braintfy/ruslocal-invokers/releases/download/"
                         + releaseId + "/ru_RU.jsonl.br",
-                    Compression = "none",
-                    CompressedBytes = catalogBytes.LongLength,
-                    CompressedSha256 = catalogSha256,
+                    Compression = "brotli",
+                    CompressedBytes = compressedCatalog.LongLength,
+                    CompressedSha256 = StrictIo.Sha256(compressedCatalog),
                     UncompressedBytes = catalogBytes.LongLength,
                     UncompressedSha256 = catalogSha256,
                     RecordCount = catalogCount,

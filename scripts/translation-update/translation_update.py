@@ -141,6 +141,68 @@ def cmd_rebind(args: argparse.Namespace) -> None:
     print(json.dumps(counts, ensure_ascii=False))
 
 
+# --------------------------------------------------------------------------- history pruning
+def pair_key(identifier: str, source: str, hint) -> tuple[str, str, str]:
+    return identifier.upper(), source.upper(), (hint or "").upper()
+
+
+def cmd_keep_keys(args: argparse.Namespace) -> None:
+    """Append the compact (id, source, hint) keys of one game snapshot's pairs file."""
+    count = 0
+    with args.pairs.open(encoding="utf-8") as source, args.output.open("a", encoding="utf-8", newline="\n") as out:
+        for line in source:
+            if not line.strip():
+                continue
+            job = json.loads(line)
+            for identifier in job["ids"]:
+                out.write("\t".join(pair_key(identifier, job["source_sha256"], job.get("hint_sha256"))) + "\n")
+                count += 1
+    print(json.dumps({"keys": count}))
+
+
+def cmd_prune_history(args: argparse.Namespace) -> None:
+    """Drop historical variants whose English original no retained game snapshot contains.
+
+    Primary rows are never touched. A variant survives when its (id, source) pair occurs in one of the
+    snapshots the release still certifies. The hint is deliberately ignored: the resolver may pick a
+    same-source variant whose Ukrainian hint differs when that choice is unambiguous, so only variants
+    for English text that no certified game version has any more are removed.
+    """
+    keep = set()
+    with args.keep.open(encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) == 3:
+                keep.add((parts[0], parts[1]))
+    if not keep:
+        raise SystemExit("Empty keep-key set; refusing to prune.")
+    if args.output.exists():
+        raise SystemExit(f"Output already exists: {args.output}")
+    kept = dropped = 0
+    digest = hashlib.sha256()
+    with args.catalog.open(encoding="utf-8", newline="") as source, args.output.open("xb") as out:
+        for line in source:
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            variants = record.get("variants")
+            if variants:
+                survivors = [v for v in variants if pair_key(record["id"], v["source_sha256"], None)[:2] in keep]
+                kept += len(survivors)
+                dropped += len(variants) - len(survivors)
+                if len(survivors) != len(variants):
+                    if survivors:
+                        record["variants"] = survivors
+                    else:
+                        del record["variants"]
+                    line = json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n"
+            raw = line.encode("utf-8")
+            digest.update(raw)
+            out.write(raw)
+    print(json.dumps({"variants_kept": kept, "variants_dropped": dropped, "bytes": args.output.stat().st_size,
+                      "sha256": digest.hexdigest().upper()}))
+
+
 # --------------------------------------------------------------------------- chunk
 def cmd_chunk(args: argparse.Namespace) -> None:
     catalog, _ = read_catalog(args.catalog)
@@ -386,6 +448,17 @@ def main() -> None:
     p.add_argument("--pairs", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.set_defaults(func=cmd_rebind)
+
+    p = sub.add_parser("keep-keys")
+    p.add_argument("--pairs", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p.set_defaults(func=cmd_keep_keys)
+
+    p = sub.add_parser("prune-history")
+    p.add_argument("--catalog", type=Path, required=True)
+    p.add_argument("--keep", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p.set_defaults(func=cmd_prune_history)
 
     p = sub.add_parser("chunk")
     p.add_argument("--jobs", type=Path, required=True)
