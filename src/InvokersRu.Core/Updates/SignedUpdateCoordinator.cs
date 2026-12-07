@@ -257,6 +257,41 @@ namespace InvokersRu.Core.Updates
             return _stateStore.RecordLastKnownGood(bundle.Update, _utcNow());
         }
 
+        /// <summary>
+        /// Called only after <see cref="ExecuteInstall"/> committed and verified <paramref name="installed"/>
+        /// with no transaction journal left. Keeps the catalog just installed (restore and recovery of the
+        /// current patch look it up), the one recorded in the runtime state, the last-known-good catalog and
+        /// the newest accepted channel head's catalog; deletes every other cached catalog. If the newest head
+        /// cannot be authenticated nothing is pruned. Never throws; returns the number of deleted files.
+        /// </summary>
+        public int PruneCatalogCacheAfterInstall(SignedUpdateBundle installed, string? installedStateCatalogSha256)
+        {
+            ThrowIfDisposed();
+            ArgumentNullException.ThrowIfNull(installed);
+            var keep = new List<string> { installed.Update.Manifest.Catalog.UncompressedSha256 };
+            if (!string.IsNullOrWhiteSpace(installedStateCatalogSha256)) keep.Add(installedStateCatalogSha256);
+            try
+            {
+                SignedUpdateState? state = _stateStore.Load();
+                if (state == null) return 0;
+                if (state.LastKnownGood != null) keep.Add(state.LastKnownGood.CatalogUncompressedSha256);
+                VerifiedSignedUpdate? newest = TryLoadVerified(
+                    state.HighestAcceptedPayloadSha256,
+                    state.HighestAcceptedSequence,
+                    allowExpired: true);
+                if (newest == null) return 0;
+                keep.Add(newest.Manifest.Catalog.UncompressedSha256);
+            }
+            catch (Exception exception) when (exception is IOException
+                or InvalidDataException
+                or InvalidOperationException
+                or UnauthorizedAccessException)
+            {
+                return 0;
+            }
+            return _cacheStore.PruneCatalogs(keep);
+        }
+
         public void ExecuteInstall(SignedUpdateBundle bundle, Action installAndVerify)
         {
             ThrowIfDisposed();

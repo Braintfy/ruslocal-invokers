@@ -62,6 +62,7 @@ namespace InvokersRu.SmokeTests
             CacheAcceptsExactBrotli(signingKey, publicKey);
             CacheRejectsInvalidBrotliAndPins(signingKey, publicKey);
             RefreshPromotesOnlyVerifiedContent(signingKey, publicKey);
+            InstallPrunesOnlyUnusedCatalogs(signingKey, publicKey);
             FailedDownloadsDoNotBecomeLastKnownGood(signingKey, publicKey);
             ExpiredCurrentFallsBackToLastKnownGood(signingKey, publicKey);
             TooOldHeadRemainsAuthoritativeOverLastKnownGood(signingKey, publicKey);
@@ -865,6 +866,69 @@ namespace InvokersRu.SmokeTests
                     && installed.LastKnownGood?.Sequence == 20
                     && installed.LastKnownGood.ManifestPayloadSha256 == fixture.Update.PayloadSha256,
                     "Successful install callback did not promote the exact current artifact to LKG.");
+            });
+            Pass();
+        }
+
+        private static void InstallPrunesOnlyUnusedCatalogs(ECDsa key, byte[] publicKey)
+        {
+            WithTempRoot("coordinator-prune", root =>
+            {
+                DateTimeOffset clock = InitialNow;
+                byte[][] catalogs = { CreateCatalog("Старый", 2), CreateCatalog("Прошлый", 2), CreateCatalog("Новый", 2) };
+                SignedUpdateChannelConfig config = SignedUpdateChannelConfig.Parse(CreateChannelConfig(publicKey));
+                SignedUpdateStateStore stateStore = CreateStateStore(Path.Combine(root, "state"), () => clock);
+                var cacheStore = new SignedUpdateCacheStore(Path.Combine(root, "cache"));
+                using var httpClient = new SignedUpdateHttpClient(new QueueHttpMessageHandler());
+                using var coordinator = new SignedUpdateCoordinator(
+                    config, "3.1.0", stateStore, cacheStore, httpClient, () => clock);
+                var fixtures = new SignedFixture[3];
+                for (int i = 0; i < 3; i++)
+                {
+                    byte[] compressed = CompressBrotli(catalogs[i]);
+                    fixtures[i] = SignFixture(key, publicKey,
+                        CreateManifest((ulong)(30 + i), $"invokersru-data-prune-{i}", compressed, catalogs[i], 2), clock);
+                    cacheStore.StoreEnvelope(fixtures[i].EnvelopeUtf8, fixtures[i].Update);
+                    cacheStore.StoreCatalog(compressed, fixtures[i].Update);
+                    stateStore.RecordAcceptedManifest(fixtures[i].Update);
+                    if (i == 1) coordinator.ExecuteInstall(coordinator.LoadBestAvailable()!, () => { });
+                }
+                string catalogDirectory = Path.Combine(root, "cache", "catalogs");
+                string foreign = Path.Combine(catalogDirectory, "notes.txt");
+                File.WriteAllText(foreign, "user file");
+                string freshStage = Path.Combine(catalogDirectory, "." + new string('A', 64) + ".tmp");
+                string oldStage = Path.Combine(catalogDirectory, "." + new string('B', 64) + ".tmp");
+                File.WriteAllBytes(freshStage, new byte[] { 1 });
+                File.WriteAllBytes(oldStage, new byte[] { 1 });
+                File.SetLastWriteTimeUtc(oldStage, DateTime.UtcNow.AddDays(-1));
+                Require(Directory.GetFiles(catalogDirectory, "*.jsonl").Length == 3, "Fixture catalogs were not cached.");
+
+                Require(cacheStore.PruneCatalogs(Array.Empty<string>()) == 0
+                    && Directory.GetFiles(catalogDirectory, "*.jsonl").Length == 3,
+                    "An empty keep set pruned catalogs.");
+
+                // The newest release is installed; the previous one stays as last-known-good until promoted.
+                SignedUpdateBundle newest = coordinator.LoadBestAvailable()
+                    ?? throw new InvalidOperationException("Newest bundle is not loadable.");
+                Require(newest.Update.Manifest.Sequence == 32, "Unexpected newest bundle.");
+                SignedUpdateState before = stateStore.Load()!;
+                Require(before.LastKnownGood?.Sequence == 31, "Fixture last-known-good is not the previous release.");
+                int deleted = coordinator.PruneCatalogCacheAfterInstall(newest, null);
+                string[] left = Directory.GetFiles(catalogDirectory, "*.jsonl").Select(Path.GetFileName).ToArray()!;
+                Require(deleted == 2 && left.Length == 2
+                    && left.Contains(fixtures[2].Update.Manifest.Catalog.UncompressedSha256 + ".jsonl")
+                    && left.Contains(fixtures[1].Update.Manifest.Catalog.UncompressedSha256 + ".jsonl")
+                    && File.Exists(foreign) && File.Exists(freshStage) && !File.Exists(oldStage),
+                    $"Prune kept the wrong catalogs or touched foreign files: deleted={deleted}, left={string.Join(",", left)}.");
+                Require(coordinator.LoadVerifiedHistory().Count == 3, "Pruning catalogs removed signed envelope history.");
+
+                coordinator.ExecuteInstall(newest, () => { });
+                Require(coordinator.PruneCatalogCacheAfterInstall(newest, null) == 1
+                    && Directory.GetFiles(catalogDirectory, "*.jsonl").Single().EndsWith(
+                        fixtures[2].Update.Manifest.Catalog.UncompressedSha256 + ".jsonl", StringComparison.Ordinal)
+                    && coordinator.LoadBestAvailable()?.Update.Manifest.Sequence == 32,
+                    "After promotion only the installed catalog must remain and stay loadable.");
+                Require(coordinator.PruneCatalogCacheAfterInstall(newest, null) == 0, "A second prune deleted more files.");
             });
             Pass();
         }

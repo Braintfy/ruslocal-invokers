@@ -45,7 +45,7 @@ namespace InvokersRu.UpdateReleaseTool
                     case "fetch-channel":
                         RejectUnknown(options, "repository-root", "output-directory", "patcher-version");
                         ChannelFetcher.Fetch(Require(options, "repository-root"), Require(options, "output-directory"),
-                            options.TryGetValue("patcher-version", out string? patcherVersion) ? patcherVersion : "3.1.16");
+                            options.TryGetValue("patcher-version", out string? patcherVersion) ? patcherVersion : "3.1.17");
                         return 0;
                     default:
                         throw new ArgumentException($"Unknown command: {args[0]}");

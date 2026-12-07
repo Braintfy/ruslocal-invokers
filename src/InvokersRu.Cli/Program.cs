@@ -1297,10 +1297,30 @@ namespace InvokersRu.Cli
 
                 PatchApplyResult completed = result
                     ?? throw new InvalidOperationException("Runtime-cache installation completed without a result receipt.");
+                if (resolution.Bundle != null && coordinator != null && !RuntimeTransactionJournalPresent())
+                {
+                    // Old translation versions are 35–130 MB each; keep only what restore and fallback can use.
+                    coordinator.PruneCatalogCacheAfterInstall(resolution.Bundle, completed.State.TranslationsSha256);
+                }
                 Console.WriteLine($"Applied {completed.Composition.AppliedTranslations:N0} Russian translations to the raw runtime cache.");
                 Console.WriteLine($"Backup: {completed.State.BackupPath}");
                 Console.WriteLine($"Patched SHA-256: {completed.State.PatchedSha256}");
                 return 0;
+            }
+        }
+
+        /// <summary>Any journal file (or an unreadable journal folder) means recovery may still need old data.</summary>
+        private static bool RuntimeTransactionJournalPresent()
+        {
+            try
+            {
+                string journals = PatchJournalStore.JournalDirectory(RuntimeCacheService.DefaultStatePath());
+                return Directory.Exists(journals) && Directory.EnumerateFiles(journals, "*.json").Any();
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                or System.Security.SecurityException)
+            {
+                return true;
             }
         }
 

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## Windows 3.1.17 Preview — 2026-12-08
+
+- Disk hygiene: after a successful signed install the patcher deletes cached translation versions that no restore or fallback can use (35–130 MB each; on a copy of a long-time player's data 11 files, 429 MB → 1 file, 61 MB). Signed envelope history is kept. 3.1.17 also ships the cleanup committed after 3.1.16 was built: only the restore backup plus one previous backup are kept (same data: 24 → 2 folders, about 376 MB freed), leftover self-update installers are deleted, and uninstall removes patcher data after restoring the original language.
 
 - Windows GUI: all player-facing texts rewritten in plain Russian for non-technical players. Preparation steps are visible until Russian is installed; the Ukrainian-slot rule is stated explicitly; buttons name the next action ("Установить русский язык", "Проверить снова", "Вернуть как было"). Safety gates and CLI calls are unchanged. The pinned footer no longer reserves an empty band under the buttons. Needs a new patcher release to reach players.
 - Maintainer tooling: `scripts/translation-update/Update-Translation.ps1` prepares a translation update in one command (game snapshot → hint rebinding → Codex translation of new/changed strings with validator-driven retries → history merge → exact-profile certification of all registered game versions), then `-Action Publish` commits, signs and switches the channel, and `-Action Renew` re-signs the current release before its 45-day signature limit. `-DryRun` signs with a throwaway key. Verified by reproducing the seven data 16 exact profiles byte-for-byte.

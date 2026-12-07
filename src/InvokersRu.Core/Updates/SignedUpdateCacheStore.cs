@@ -171,6 +171,72 @@ namespace InvokersRu.Core.Updates
             }
         }
 
+        /// <summary>
+        /// Deletes cached expanded catalogs whose SHA-256 is not in <paramref name="keepUncompressedSha256"/>,
+        /// plus staged <c>.tmp</c> leftovers older than an hour. Each catalog is 35–130 MB and a new one arrives
+        /// with every translation release, so without this the cache grows without bound. Envelopes are tiny
+        /// signed history and are never deleted. An empty keep set prunes nothing. Never throws for ordinary
+        /// file-system problems; returns the number of deleted files.
+        /// </summary>
+        public int PruneCatalogs(IEnumerable<string> keepUncompressedSha256)
+        {
+            ArgumentNullException.ThrowIfNull(keepUncompressedSha256);
+            var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string hash in keepUncompressedSha256)
+            {
+                if (IsSha256Hex(hash)) keep.Add(hash);
+            }
+            if (keep.Count == 0) return 0;
+
+            int deleted = 0;
+            try
+            {
+                if (!Directory.Exists(_catalogDirectory)) return 0;
+                AssertSafeExistingDirectories(_catalogDirectory);
+                DateTime staleBefore = DateTime.UtcNow.AddHours(-1);
+                foreach (string file in Directory.GetFiles(_catalogDirectory, "*", SearchOption.TopDirectoryOnly))
+                {
+                    string name = Path.GetFileName(file);
+                    bool catalog = name.Length == 64 + 6
+                        && name.EndsWith(".jsonl", StringComparison.Ordinal)
+                        && IsSha256Hex(name.Substring(0, 64));
+                    bool staged = name.StartsWith('.') && name.EndsWith(".tmp", StringComparison.Ordinal);
+                    if (catalog && keep.Contains(name.Substring(0, 64))) continue;
+                    if (!catalog && !staged) continue; // Not ours: leave it alone.
+                    try
+                    {
+                        EnsureWithinAnchor(file);
+                        FileAttributes attributes = File.GetAttributes(file);
+                        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) continue;
+                        if (staged && File.GetLastWriteTimeUtc(file) > staleBefore) continue; // May be in use.
+                        if ((attributes & FileAttributes.ReadOnly) != 0)
+                            File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
+                        File.Delete(file);
+                        deleted++;
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        // Locked by another patcher process or the user: try again after the next install.
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                or InvalidDataException or System.Security.SecurityException)
+            {
+            }
+            return deleted;
+        }
+
+        private static bool IsSha256Hex(string? value)
+        {
+            if (value == null || value.Length != 64) return false;
+            foreach (char c in value)
+            {
+                if (!Uri.IsHexDigit(c)) return false;
+            }
+            return true;
+        }
+
         public IReadOnlyList<string> EnumerateEnvelopePayloadHashes()
         {
             if (!Directory.Exists(_envelopeDirectory)) return Array.Empty<string>();
