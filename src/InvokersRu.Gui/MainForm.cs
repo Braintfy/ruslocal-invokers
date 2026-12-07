@@ -17,6 +17,11 @@ internal sealed class MainForm : Form
     private const string RiskAcknowledgement = "I_ACCEPT_LOCAL_MODIFICATION";
     private const string SettingsRegistryPath = @"Software\InvokersRu";
     private const string CacheRootSettingName = "RuntimeCacheRoot";
+    private const string InstalledDoneText = "Готово! Запускайте игру как обычно. Не меняйте язык в настройках игры, "
+        + "иначе русский пропадёт (тогда просто откройте эту программу ещё раз и нажмите кнопку).";
+    private const string SupportHint = "Нажмите «Скопировать для поддержки» и отправьте текст автору.";
+    private const string SupportIfStuck = "Если не помогло, нажмите «Скопировать для поддержки» и отправьте текст автору.";
+    private const string CloseGameHint = "Закройте игру и окно запуска (лаунчер), потом нажмите «Проверить снова».";
 
     private readonly CliRunner _cli = new();
     private string _gameRoot;
@@ -25,6 +30,8 @@ internal sealed class MainForm : Form
     private readonly Label _stateLabel;
     private readonly Label _statusBadge;
     private readonly Label _noticeLabel;
+    private readonly Label _preparation;
+    private readonly ActionButton _preparationToggle;
     private readonly RichTextBox _log;
     private readonly ActionButton _checkButton;
     private readonly ActionButton _applyButton;
@@ -36,7 +43,7 @@ internal sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _busyTimer;
     private readonly Stopwatch _operationClock = new();
     private string _busyStage = string.Empty;
-    private string _idleStatus = "Проверка ещё не завершена";
+    private string _idleStatus = "Сейчас проверим игру";
     private int? _downloadPercent;
     private bool _mutationBusy;
     private readonly Button _updatePatcherButton;
@@ -77,23 +84,21 @@ internal sealed class MainForm : Form
         var helpCard = NewCard();
         var help = VerticalLayout();
         help.Controls.Add(FlowText("ЧТО СДЕЛАТЬ СЕЙЧАС", Theme.Muted, bold: true));
-        _noticeLabel = FlowText("Проверяем игру и доступные обновления…", Theme.Text);
+        _noticeLabel = FlowText("Подождите немного: программа смотрит, что уже есть в игре.", Theme.Text);
         help.Controls.Add(_noticeLabel);
-        var preparationToggle = NewAction("Как подготовить игру?", Theme.Card, Theme.CardHover, Theme.Text);
-        preparationToggle.MinimumSize = new Size(0, 34);
-        preparationToggle.Padding = new Padding(8, 4, 8, 4);
-        var preparation = FlowText(
-            "1. Выберите украинский язык в игре и дождитесь загрузки.\n"
-            + "2. Полностью закройте игру и лаунчер.\n"
-            + "3. Нажмите «Установить перевод» или «Обновить перевод» внизу.", Theme.Text);
-        preparation.Visible = false;
-        preparationToggle.Click += (_, _) =>
-        {
-            preparation.Visible = !preparation.Visible;
-            preparationToggle.Text = preparation.Visible ? "Скрыть инструкцию" : "Как подготовить игру?";
-        };
-        help.Controls.Add(preparationToggle);
-        help.Controls.Add(preparation);
+        _preparationToggle = NewAction("Скрыть инструкцию", Theme.Card, Theme.CardHover, Theme.Text);
+        _preparationToggle.MinimumSize = new Size(0, 34);
+        _preparationToggle.Padding = new Padding(8, 4, 8, 4);
+        _preparation = FlowText(
+            "Как подготовить игру:\n"
+            + "1. Откройте игру. В настройках игры выберите язык «Українська» — вместо него появится русский. "
+            + "Дождитесь, пока язык загрузится.\n"
+            + "2. Полностью закройте игру и окно запуска игры (лаунчер). "
+            + "Если значок лаунчера остался рядом с часами Windows, закройте и его.\n"
+            + "3. Нажмите большую жёлтую кнопку внизу этого окна.", Theme.Text);
+        _preparationToggle.Click += (_, _) => SetPreparationVisible(!_preparation.Visible);
+        help.Controls.Add(_preparation);
+        help.Controls.Add(_preparationToggle);
         helpCard.Controls.Add(help);
         root.Controls.Add(helpCard);
 
@@ -108,9 +113,9 @@ internal sealed class MainForm : Form
             Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             WrapContents = true, Margin = new Padding(0)
         };
-        _checkButton = NewAction("Проверить", Theme.Blue, Theme.Blue, Color.White);
-        _applyButton = NewAction("Установить перевод", Theme.Gold, Theme.GoldHover, Theme.Background);
-        _restoreButton = NewAction("Вернуть оригинал", Color.FromArgb(36, 52, 78), Theme.CardHover, Theme.Text);
+        _checkButton = NewAction("Проверить снова", Theme.Blue, Theme.Blue, Color.White);
+        _applyButton = NewAction("Установить русский язык", Theme.Gold, Theme.GoldHover, Theme.Background);
+        _restoreButton = NewAction("Вернуть как было", Color.FromArgb(36, 52, 78), Theme.CardHover, Theme.Text);
         _applyButton.Enabled = _restoreButton.Enabled = false;
         actions.Controls.AddRange(new Control[] { _checkButton, _applyButton, _restoreButton });
         footer.Controls.Add(actions);
@@ -132,7 +137,7 @@ internal sealed class MainForm : Form
 
         var detailsLayout = VerticalLayout();
         var detailsActions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
-        var toggle = NewAction("Подробности проверки", Theme.Background, Theme.CardHover, Theme.Text);
+        var toggle = NewAction("Подробности", Theme.Background, Theme.CardHover, Theme.Text);
         var copy = NewAction("Скопировать для поддержки", Theme.Card, Theme.CardHover, Theme.Text);
         detailsActions.Controls.AddRange(new Control[] { toggle, copy });
         detailsLayout.Controls.Add(detailsActions);
@@ -147,7 +152,7 @@ internal sealed class MainForm : Form
         toggle.Click += (_, _) =>
         {
             _log.Visible = !_log.Visible;
-            toggle.Text = _log.Visible ? "Скрыть подробности" : "Подробности проверки";
+            toggle.Text = _log.Visible ? "Скрыть подробности" : "Подробности";
         };
         copy.Click += (_, _) =>
         {
@@ -158,7 +163,7 @@ internal sealed class MainForm : Form
             }
             catch (System.Runtime.InteropServices.ExternalException)
             {
-                MessageBox.Show(this, "Не удалось открыть буфер обмена. Попробуйте ещё раз.",
+                MessageBox.Show(this, "Не получилось скопировать текст. Нажмите кнопку ещё раз.",
                     "Поддержка", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         };
@@ -285,9 +290,9 @@ internal sealed class MainForm : Form
         var title = FlowText("INVOKERS RU", Theme.Text, bold: true);
         title.Font = new Font("Segoe UI", 20f, FontStyle.Bold);
         titles.Controls.Add(title);
-        titles.Controls.Add(FlowText("Русский язык · Titan Legacy", Theme.Muted));
+        titles.Controls.Add(FlowText("Русский язык для игры Invokers: Titan Legacy", Theme.Muted));
         header.Controls.Add(titles, 1, 0);
-        updateButton = NewAction("Обновить патчер", Theme.Card, Theme.CardHover, Theme.Text);
+        updateButton = NewAction("Обновить программу", Theme.Card, Theme.CardHover, Theme.Text);
         header.Controls.Add(updateButton, 2, 0);
         return header;
     }
@@ -301,7 +306,7 @@ internal sealed class MainForm : Form
         heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         heading.Controls.Add(FlowText("ВАША ИГРА", Theme.Gold, bold: true), 0, 0);
-        browseButton = NewAction("Найти / выбрать папку", Color.FromArgb(36, 52, 78), Theme.CardHover, Theme.Text);
+        browseButton = NewAction("Найти игру", Color.FromArgb(36, 52, 78), Theme.CardHover, Theme.Text);
         heading.Controls.Add(browseButton, 1, 0);
         layout.Controls.Add(heading);
         statusBadge = FlowText("Проверяем игру…", Theme.Text, bold: true);
@@ -310,9 +315,9 @@ internal sealed class MainForm : Form
         layout.Controls.Add(statusBadge);
         stateLabel = FlowText("Это может занять несколько секунд.", Theme.Muted);
         layout.Controls.Add(stateLabel);
-        versionLabel = FlowText("Версия игры: определяется…", Theme.Muted);
+        versionLabel = FlowText("Версия программы: определяется…", Theme.Muted);
         layout.Controls.Add(versionLabel);
-        layout.Controls.Add(FlowText("ПАПКА ФАЙЛОВ ЯЗЫКА", Theme.Muted, bold: true));
+        layout.Controls.Add(FlowText("ГДЕ ЛЕЖАТ ЯЗЫКИ ИГРЫ", Theme.Muted, bold: true));
         pathLabel = FlowText(string.Empty, Theme.Muted);
         pathLabel.Font = new Font("Segoe UI", 9f);
         layout.Controls.Add(pathLabel);
@@ -325,7 +330,7 @@ internal sealed class MainForm : Form
         if (await CheckPatcherUpdateAsync(showCurrent: false)) return;
         if (!HasCacheTuple(_gameRoot))
         {
-            SetBusy(true, "Поиск игры…");
+            SetBusy(true, "Ищем игру на компьютере");
             try
             {
                 CacheSearchResult quickSearch = await SearchCacheRootsAsync(
@@ -349,7 +354,7 @@ internal sealed class MainForm : Form
     private async Task FindOrChooseCacheRootAsync()
     {
         if (_busy) return;
-        SetBusy(true, "Поиск на дисках…");
+        SetBusy(true, "Ищем игру на всех дисках компьютера");
         AppendLog("Ищем точный набор файлов локализации на доступных локальных дисках.");
         CacheSearchResult search;
         try
@@ -376,12 +381,12 @@ internal sealed class MainForm : Form
         }
 
         string timeoutNotice = search.TimedOut
-            ? "Поиск остановлен через 60 секунд. "
+            ? "Поиск шёл больше минуты и был остановлен. "
             : string.Empty;
         DialogResult manual = MessageBox.Show(
             this,
-            timeoutNotice + "Автоматический поиск не нашёл подходящую папку. Выбрать папку i18n вручную?",
-            "Папка локализации не найдена",
+            timeoutNotice + "Программа не нашла игру сама. Хотите указать папку игры вручную?",
+            "Игра не найдена",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Information,
             MessageBoxDefaultButton.Button1);
@@ -393,7 +398,7 @@ internal sealed class MainForm : Form
     {
         using var dialog = new FolderBrowserDialog
         {
-            Description = "Выберите папку i18n с загруженными английскими и украинскими файлами языка.",
+            Description = "Выберите папку игры Invokers (внутри неё есть папка i18n с языками игры).",
             UseDescriptionForTitle = true,
             ShowNewFolderButton = false,
             InitialDirectory = Directory.Exists(_gameRoot)
@@ -407,8 +412,10 @@ internal sealed class MainForm : Form
         {
             MessageBox.Show(
                 this,
-                "В выбранной папке не найден полный набор файлов локализации. Выберите папку i18n с загруженными английскими и украинскими файлами языка.\n\nПосле крупного обновления игры сначала запустите игру на английском, затем на украинском языке. Дождитесь загрузки и закройте игру и лаунчер.",
-                "Папка локализации не найдена",
+                "В этой папке нет языков игры. Выберите другую папку.\n\n"
+                + "Если игра недавно обновилась: откройте игру, выберите в настройках язык English и дождитесь загрузки, "
+                + "потом выберите «Українська» и снова дождитесь. Затем полностью закройте игру и окно запуска (лаунчер).",
+                "Игра не найдена",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
             return;
@@ -506,7 +513,7 @@ internal sealed class MainForm : Form
     {
         using var dialog = new Form
         {
-            Text = "Выберите установленную игру",
+            Text = "Выберите игру",
             StartPosition = FormStartPosition.CenterParent,
             ClientSize = new Size(720, 330),
             MinimumSize = new Size(620, 280),
@@ -532,7 +539,7 @@ internal sealed class MainForm : Form
         var title = new Label
         {
             Dock = DockStyle.Fill,
-            Text = "Найдено несколько папок локализации. Выберите используемую установку:",
+            Text = "Игра найдена в нескольких местах. Выберите ту, в которую вы играете:",
             TextAlign = ContentAlignment.MiddleLeft,
             ForeColor = Theme.Text
         };
@@ -638,8 +645,8 @@ internal sealed class MainForm : Form
     private async Task<bool> CheckAsync(bool showFailureDialog)
     {
         if (_busy) return false;
-        SetBusy(true, "Проверяем обновления перевода");
-        ShowCheckingStatus("Проверяем языковые файлы и доступные переводы…");
+        SetBusy(true, "Ищем свежий перевод");
+        ShowCheckingStatus("Проверяем игру и ищем свежий перевод…");
         AppendLog("Проверяем стандартный путь, контрольные суммы, версию и запущенные процессы.");
         try
         {
@@ -648,7 +655,7 @@ internal sealed class MainForm : Form
             AppendLog(update.CombinedOutput.Length == 0
                 ? $"Проверка обновлений завершилась с кодом {update.ExitCode} без вывода."
                 : update.CombinedOutput);
-            SetBusyStage("Проверяем файлы игры и запущенные процессы");
+            SetBusyStage("Проверяем игру");
             CliCommandResult command = await _cli.RunAsync(
                 "cache-plan",
                 new[] { "--json", "--cache-root", _gameRoot });
@@ -668,7 +675,9 @@ internal sealed class MainForm : Form
             AppendLog("ОШИБКА: " + exception.Message);
             if (showFailureDialog)
             {
-                MessageBox.Show(this, exception.Message, "Проверка не выполнена", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, "Не получилось проверить игру. Нажмите «Проверить снова». "
+                    + "Если ошибка повторяется, нажмите «Скопировать для поддержки» и отправьте текст автору.",
+                    "Проверка не удалась", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
 
             return false;
@@ -687,8 +696,9 @@ internal sealed class MainForm : Form
         {
             MessageBox.Show(
                 this,
-                "Восстановление заблокировано: не найдено точное состояние, созданное этим патчером, либо игра/лаунчер всё ещё запущены.",
-                "Операция остановлена",
+                "Сейчас вернуть как было не получится. Прочитайте подсказку в окне программы. "
+                + "Если игра открыта, закройте игру и окно запуска (лаунчер), потом нажмите «Проверить снова».",
+                "Не получилось",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
             return;
@@ -696,8 +706,9 @@ internal sealed class MainForm : Form
 
         DialogResult confirmation = MessageBox.Show(
             this,
-            "Будет восстановлена сохранённая оригинальная локализация. Игра и лаунчер должны оставаться закрытыми. Продолжить?",
-            "Вернуть оригинал",
+            "Программа уберёт русский язык и вернёт игре её прежние языковые файлы. "
+            + "Игра и окно запуска (лаунчер) должны быть закрыты. Продолжить?",
+            "Вернуть как было",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question,
             MessageBoxDefaultButton.Button2);
@@ -706,7 +717,7 @@ internal sealed class MainForm : Form
         await RunMutationAsync(
             "cache-restore",
             new[] { "--acknowledge-risk", RiskAcknowledgement, "--cache-root", _gameRoot },
-            "Оригинальная локализация восстановлена и состояние патчера очищено.");
+            "Готово! Игра вернулась к прежнему виду, русский язык убран.");
     }
 
     private async Task ApplyOrRecoverAsync()
@@ -717,8 +728,8 @@ internal sealed class MainForm : Form
         {
             MessageBox.Show(
                 this,
-                "Операция заблокирована. Закройте игру и лаунчер, затем повторите проверку.",
-                "Операция остановлена",
+                "Сейчас установить не получится. Закройте игру и окно запуска (лаунчер), потом нажмите «Проверить снова».",
+                "Не получилось",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
             return;
@@ -728,8 +739,8 @@ internal sealed class MainForm : Form
         {
             DialogResult recovery = MessageBox.Show(
                 this,
-                "Предыдущая установка была прервана. Патчер проверит файлы и попытается завершить восстановление. Продолжить?",
-                "Восстановление после сбоя",
+                "В прошлый раз установка не закончилась. Программа проверит файлы и попробует всё исправить. Продолжить?",
+                "Исправить установку",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2);
@@ -738,7 +749,7 @@ internal sealed class MainForm : Form
                 await RunMutationAsync(
                     "cache-recover",
                     new[] { "--acknowledge-risk", RiskAcknowledgement, "--cache-root", _gameRoot },
-                    "Состояние патчера восстановлено. Выполните проверку ещё раз.");
+                    "Готово! Прерванная установка исправлена. Посмотрите подсказку в окне программы.");
             }
             return;
         }
@@ -747,8 +758,8 @@ internal sealed class MainForm : Form
         {
             MessageBox.Show(
                 this,
-                "Проверка не разрешила установку. Прочитайте предупреждение в окне, закройте игру и лаунчер и снова нажмите «Проверить».",
-                "Установка заблокирована",
+                "Сейчас установить русский язык нельзя. Прочитайте подсказку в окне программы — там написано, что сделать.",
+                "Установка невозможна",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
             return;
@@ -757,30 +768,32 @@ internal sealed class MainForm : Form
         bool compatibleRevision = string.Equals(plan.Profile.Mode, "compatible-revision", StringComparison.Ordinal);
         bool metadataOnly = string.Equals(plan.TranslationUpdateKind, "metadata-only", StringComparison.Ordinal);
         int sourceRows = plan.Profile.AppliedTranslations + plan.Profile.EnglishFallbacks;
-        string coverage = $"{plan.Profile.AppliedTranslations:N0} из {sourceRows:N0} переводимых";
+        string coverage = $"{plan.Profile.AppliedTranslations:N0} из {sourceRows:N0} строк";
         string selectionSummary = metadataOnly
-            ? "Перевод уже актуален. Обновятся только сведения о нём в патчере; тексты игры останутся прежними."
+            ? "Тексты перевода уже свежие. Программа только обновит сведения о переводе, в игре ничего не изменится."
             : compatibleRevision
-            ? "Файлы языка в игре отличаются от исходной версии перевода. Будут установлены только подходящие строки; изменившиеся описания останутся на английском до обновления перевода.\n\n"
-                + $"Русский текст: {coverage}. На английском: {plan.Profile.EnglishFallbacks:N0}."
-            : "Будет установлен русский язык для найденной игры.\n\n"
-                + $"Русский текст: {coverage}.\n"
-                + $"Останется на английском: {plan.Profile.EnglishFallbacks:N0}.";
+            ? "Игра обновила часть текстов. Русский появится там, где перевод подходит, остальное пока останется на английском.\n\n"
+                + $"На русском: {coverage}. На английском: {plan.Profile.EnglishFallbacks:N0}."
+            : "Вместо украинского языка в игре появится русский.\n\n"
+                + $"На русском: {coverage}.\n"
+                + $"Пока на английском: {plan.Profile.EnglishFallbacks:N0}.";
         if (plan.Status == "PatchSupersededByOfficialUpdate")
-            selectionSummary += "\n\nПатчер сохранит прежние сведения об установке и создаст новую проверенную резервную копию текущего файла. Старая копия не будет наложена поверх новой версии игры.";
+            selectionSummary += "\n\nПрограмма сама сделает новую резервную копию нынешних файлов игры. Ничего удалять не нужно.";
         DialogResult confirmation = MessageBox.Show(
             this,
-            "Перед продолжением убедитесь: в игре выбран украинский язык, а игра и лаунчер полностью закрыты.\n\n"
+            "Проверьте: в настройках игры выбран язык «Українська», а игра и окно запуска (лаунчер) закрыты.\n\n"
             + selectionSummary + "\n\n"
-            + "Оригинал сохраняется в проверенной резервной копии. Проверка известных файлов защиты не гарантирует отсутствие блокировки аккаунта: правила и серверные проверки определяют разработчики игры. Продолжить?",
+            + "Программа сохранит копию оригинала — всё можно вернуть кнопкой «Вернуть как было».\n"
+            + "Это неофициальное изменение игры, поэтому гарантии, что за него не заблокируют аккаунт, нет.\n\n"
+            + "Продолжить?",
             metadataOnly
-                ? "Обновить служебные данные перевода"
+                ? "Обновить сведения о переводе"
                 : string.Equals(plan.Status, "PatchSupersededByOfficialUpdate", StringComparison.Ordinal)
-                    ? "Обновить русификацию после обновления игры"
+                    ? "Обновить русский язык после обновления игры"
                     : plan.TranslationUpdateAvailable
                         || string.Equals(plan.Status, "PatchSupersededByCatalogUpdate", StringComparison.Ordinal)
-                        ? "Обновить русификацию"
-                        : "Установить русификацию",
+                        ? "Обновить русский язык"
+                        : "Установить русский язык",
             MessageBoxButtons.YesNo,
             compatibleRevision ? MessageBoxIcon.Warning : MessageBoxIcon.Question,
             MessageBoxDefaultButton.Button2);
@@ -789,7 +802,7 @@ internal sealed class MainForm : Form
         await RunMutationAsync(
             "cache-apply",
             new[] { "--acknowledge-risk", RiskAcknowledgement, "--cache-root", _gameRoot },
-            "Русская локализация установлена. Запускайте игру с выбранным украинским языком — этот слот используется для русского перевода.");
+            InstalledDoneText);
     }
 
     private async Task RunMutationAsync(string command, string[] arguments, string successMessage)
@@ -797,9 +810,9 @@ internal sealed class MainForm : Form
         _mutationBusy = true;
         SetBusy(true, command switch
         {
-            "cache-restore" => "Возвращаем оригинальные файлы языка",
-            "cache-recover" => "Восстанавливаем прерванную установку",
-            _ => "Устанавливаем перевод и проверяем результат"
+            "cache-restore" => "Возвращаем игру как было",
+            "cache-recover" => "Исправляем прерванную установку",
+            _ => "Устанавливаем русский язык"
         });
         AppendLog($"Запускаем транзакцию: {command}.");
         try
@@ -809,7 +822,7 @@ internal sealed class MainForm : Form
             if (result.ExitCode != 0)
             {
                 string detail = result.CombinedOutput.Length == 0 ? $"Код завершения: {result.ExitCode}" : result.CombinedOutput;
-                MessageBox.Show(this, "Операция не выполнена.\n\n" + FriendlyMutationError(detail), "Патчер остановлен", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, FriendlyMutationError(detail), "Не получилось", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -818,7 +831,8 @@ internal sealed class MainForm : Form
         catch (Exception exception) when (IsExpectedOperationException(exception))
         {
             AppendLog("ОШИБКА: " + exception.Message);
-            MessageBox.Show(this, exception.Message, "Операция не выполнена", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, "Что-то пошло не так. " + SupportHint,
+                "Не получилось", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
@@ -831,118 +845,116 @@ internal sealed class MainForm : Form
     private void RenderPlan(CliPlanResult plan)
     {
         _pathLabel.Text = string.IsNullOrWhiteSpace(plan.CacheRoot) ? _gameRoot : plan.CacheRoot;
-        string gameVersion = InvokersRu.Core.Loc1.Loc1ContentFamily.TryParseSourceStamp(
-            plan.Observed.GameVersion, out _, out _)
-            ? $"Языковые данные: {plan.Observed.EnglishContentGuid ?? "версия пока неизвестна"}"
-            : $"Игра: {plan.Observed.GameVersion ?? "версия пока неизвестна"}";
-        _versionLabel.Text = $"{gameVersion}   •   Патчер: {plan.PatcherVersion}";
-        void Show(string title, string summary, string next, Color color)
+        // Language-file identities (content family, release revisions) stay in the support log only.
+        _versionLabel.Text = $"Версия программы: {plan.PatcherVersion}";
+        void Show(string title, string summary, string next, Color color, bool steps)
         {
             SetBadge(title, color);
             _stateLabel.Text = summary;
             _stateLabel.ForeColor = color;
             _noticeLabel.Text = next;
             _noticeLabel.ForeColor = Theme.Text;
+            SetPreparationVisible(steps);
         }
         string coverage = FriendlyCoverage(plan);
+        string restoreHint = plan.CanRestore ? " Чтобы вернуть игру как было, нажмите «Вернуть как было»." : string.Empty;
 
         if (plan.ProtectionCheck.BlocksApply && plan.Status != "MissingFiles")
             Show("Установка приостановлена", plan.ProtectionCheck.Status == "blocked"
-                    ? "Обнаружены файлы защиты или контроля целостности игры."
-                    : "Не удалось завершить проверку файлов защиты игры.",
-                "Не удаляйте и не отключайте защиту. Отправьте подробности автору и дождитесь проверки совместимости. "
-                + (plan.CanRestore ? "Можно вернуть проверенный оригинал кнопкой ниже. " : "")
-                + "Причина: " + string.Join("; ", plan.ProtectionCheck.Evidence.Take(2)), Theme.Danger);
+                    ? "В игре найдена защита от изменения файлов, поэтому программа ничего не меняет."
+                    : "Программа не смогла проверить защиту игры, поэтому ничего не меняет.",
+                "Ничего не удаляйте и не отключайте. " + SupportHint + restoreHint, Theme.Danger, steps: false);
         else if (plan.LocalProblem == "runtime-cache-input")
-            Show("Проверьте файлы языка", plan.Message,
+            Show("Не получается прочитать языки игры", plan.Message,
                 RunningProcessNotice(plan.ProcessConflicts)
-                + "Полностью закройте игру и лаунчер, затем нажмите «Проверить». "
-                + "Если ошибка повторяется, отправьте автору подробности и файлы из папки i18n. "
-                + "Не переименовывайте файлы и не удаляйте резервные копии.", Theme.Warning);
+                + CloseGameHint + " " + SupportIfStuck,
+                Theme.Warning, steps: true);
         else if (plan.CompatibilityFailure != null && !plan.IsPatched && plan.Status != "RecoveryRequired")
             RenderCompatibilityFailure(plan, Show);
         else if (plan.LocalProblem == "signed-profile-unavailable")
             Show("Подходящий перевод пока недоступен",
-                $"Языковые файлы найдены: EN {plan.Observed.EnglishContent ?? "версия неизвестна"}, "
-                + $"UK {plan.Observed.BaseContent ?? "версия неизвестна"}. Для этого сочетания ещё нет проверенного перевода.",
-                "Нажмите «Проверить» позже: патчер сам загрузит подходящее обновление, когда оно выйдет. "
-                + (plan.CanRestore ? "Проверенный оригинал можно восстановить кнопкой ниже. " : string.Empty)
-                + "Переустанавливать игру или удалять языковые файлы не нужно.", Theme.Warning);
+                "Игра обновилась, а русский перевод для этой версии ещё не готов.",
+                "Ничего делать не нужно. Загляните позже и нажмите «Проверить снова» — программа сама скачает перевод, когда он выйдет."
+                + restoreHint, Theme.Warning, steps: false);
         else if (plan.Status == "MissingFiles")
-            Show("Набор файлов языка не найден", "Не удалось найти полный набор английских, украинских и служебных файлов.",
-                "Проверьте выбранную папку i18n кнопкой «Найти / выбрать папку». "
-                + "Для новой установки загрузите в игре английский и украинский языки, затем полностью закройте игру и лаунчер.", Theme.Warning);
+            Show("Языки игры не найдены", "Программа не нашла на компьютере скачанные языки игры.",
+                "Откройте игру и выберите в настройках язык English, дождитесь загрузки, потом выберите «Українська» и снова дождитесь. "
+                + "Затем закройте игру и окно запуска (лаунчер) и нажмите «Проверить снова».", Theme.Warning, steps: true);
         else if (plan.PlanAction == "REFUSE_NONSTANDARD_CACHE_ROOT")
-            Show("Нестандартная папка — только проверка",
-                "Патчер может прочитать выбранную папку, но не подтвердил её как рабочую папку этой установки игры.",
-                "Патчер не будет изменять файлы в этой папке. Нажмите «Найти / выбрать папку» и выберите "
-                + "рабочую папку i18n игры. Если путь верный, скопируйте подробности для поддержки; "
-                + "не переносите языковые файлы вручную.", Theme.Warning);
+            Show("Эта папка не подходит для установки",
+                "Программа может посмотреть эту папку, но не будет изменять файлы в ней.",
+                "Нажмите «Найти игру» и выберите обычную папку игры. Если вы уверены, что папка правильная, нажмите «Скопировать для поддержки» и отправьте текст автору.",
+                Theme.Warning, steps: false);
         else if (plan.Status == "InconsistentState"
             && plan.Diagnostic.Kind == "local-state" && plan.Diagnostic.Component == "patch-state")
-            Show("Нужно проверить предыдущую установку", "Не удалось подтвердить сохранённые сведения о прошлой установке перевода.",
-                "Скопируйте подробности для поддержки и отправьте автору. Повторная загрузка языков не исправит запись о резервной копии. "
-                + "Не удаляйте и не перемещайте состояние патчера и резервные копии вручную.", Theme.Warning);
+            Show("Нужно проверить прошлую установку", "Программа не может подтвердить, как русский язык был установлен в прошлый раз.",
+                "Ничего не удаляйте. " + SupportHint, Theme.Warning, steps: false);
         else if (plan.Status == "InconsistentState")
-            Show("Нужна повторная проверка", "Файлы игры изменились после установки перевода. " + FriendlyRevisionDifference(plan),
-                "Нажмите «Проверить». Если сообщение осталось, скопируйте подробности для поддержки ниже. "
-                + "Не удаляйте файлы и резервные копии вручную.", Theme.Danger);
+            Show("Файлы игры изменились", "После установки русского языка игра изменила свои файлы. " + FriendlyRevisionDifference(plan),
+                "Нажмите «Проверить снова». " + SupportIfStuck, Theme.Danger, steps: false);
         else if (plan.IsPatched && !plan.TranslationUpdateAvailable)
         {
             string next = plan.ProcessConflicts.Length > 0
-                ? "Перевод уже установлен. Чтобы изменить или убрать его, сначала закройте игру и лаунчер."
-                : "Повторная установка не нужна. Оставьте украинский язык в настройках игры — он содержит русский перевод.";
+                ? "Русский язык уже установлен. Чтобы обновить его или вернуть как было, сначала закройте игру и окно запуска (лаунчер)."
+                : InstalledDoneText;
             if (plan.UpdateProblemBlocksApply)
-                next += "\n\nОбновление перевода пока недоступно, но установленный перевод сохранён. "
-                    + "Проверьте обновления позже. Если сообщение остаётся, скопируйте подробности для поддержки и отправьте автору.";
+                next += "\n\nНовое обновление перевода пока не скачалось, но установленный русский язык на месте. "
+                    + "Загляните позже.";
             else if (plan.UpdateProblem == null)
-                next += "\n\nДоступных обновлений перевода для этих файлов сейчас нет.";
+                next += "\n\nУ вас самая свежая версия перевода.";
             Show("Русский язык установлен",
-                $"Проверка подтвердила установленный перевод. {coverage}",
-                next, Theme.Green);
+                $"Всё проверено, русский язык на месте. {coverage}",
+                next, Theme.Green, steps: false);
         }
         else if (plan.IsVersionRisk)
             Show("Нужно обновление перевода", FriendlyRevisionDifference(plan),
-                "Нажмите «Проверить», чтобы получить свежие данные. Если обновления ещё нет, дождитесь его. "
-                + "Сам номер версии игры не запрещает установку; сейчас не прошли проверки её файлов.", Theme.Warning);
+                "Нажмите «Проверить снова» — программа скачает свежий перевод, если он уже вышел. Если нет, загляните позже.",
+                Theme.Warning, steps: false);
         else if (plan.UpdateProblemBlocksApply)
-            Show("Обновление пока недоступно", "Не удалось подтвердить подходящие данные перевода.",
-                "Проверьте подключение к интернету и нажмите «Проверить». При необходимости используйте «Обновить патчер».", Theme.Warning);
+            Show("Перевод пока не скачался", "Программа не смогла получить перевод из интернета.",
+                "Проверьте, что интернет работает, и нажмите «Проверить снова». Если не помогло, нажмите «Обновить программу» вверху.",
+                Theme.Warning, steps: false);
         else if (plan.ProcessConflicts.Length > 0 || plan.PlanAction == "REFUSE_CLOSE_GAME_AND_LAUNCHER")
-            Show("Закройте игру и лаунчер", "Перед изменением перевода они должны быть полностью закрыты.",
+            Show("Игра ещё открыта", "Пока открыта игра или окно запуска игры (лаунчер), установить русский язык нельзя.",
                 RunningProcessNotice(plan.ProcessConflicts)
-                + "Закройте их обычным способом, включая значок лаунчера рядом с часами Windows, затем нажмите «Проверить». "
-                + "Патчер сам их не закрывает.", Theme.Warning);
+                + "Закройте игру и окно запуска (лаунчер), в том числе значок рядом с часами Windows, потом нажмите «Проверить снова».",
+                Theme.Warning, steps: true);
         else if (plan.CanRecover || plan.Status == "RecoveryRequired")
-            Show("Установка была прервана", "Предыдущую операцию нужно завершить или отменить.",
-                plan.CanRecover ? "Нажмите «Исправить установку». Не запускайте игру до завершения."
-                    : "Скопируйте подробности для поддержки. Не удаляйте резервные копии и не меняйте файлы вручную.", Theme.Warning);
+            Show("Установка была прервана", "В прошлый раз установка не закончилась (например, выключился компьютер).",
+                plan.CanRecover ? "Нажмите «Исправить установку» и не запускайте игру, пока программа не закончит."
+                    : "Ничего не удаляйте. " + SupportHint, Theme.Warning, steps: false);
         else if (plan.CanApply)
         {
             bool updating = plan.TranslationUpdateAvailable || plan.Status is "PatchSupersededByOfficialUpdate" or "PatchSupersededByCatalogUpdate";
             bool partial = plan.Profile.Mode == "compatible-revision" && plan.Profile.EnglishFallbacks > 0;
-            Show(updating ? "Можно обновить перевод" : partial ? "Можно установить частичный перевод" : "Всё готово к установке", coverage,
+            string englishNote = plan.Profile.EnglishFallbacks > 0 ? " Часть строк пока останется на английском." : string.Empty;
+            Show(updating ? "Можно обновить русский язык" : partial ? "Можно установить русский язык (частично)" : "Всё готово к установке", coverage,
                 plan.TranslationUpdateKind == "metadata-only"
-                    ? "Тексты уже актуальны. Нажмите «Обновить перевод», чтобы сохранить новые служебные данные."
+                    ? "Тексты перевода уже свежие. Нажмите «Обновить русский язык», чтобы программа сохранила новые сведения о переводе."
                     : plan.Status == "PatchSupersededByOfficialUpdate"
-                    ? "Нажмите «Обновить перевод». Патчер сохранит прежние сведения и новую резервную копию текущих файлов. Удалять старые копии или отправлять файлы автору не требуется."
-                        + (plan.Profile.EnglishFallbacks > 0 ? " Незнакомые строки останутся на английском." : "")
-                    : $"Нажмите «{(updating ? "Обновить перевод" : "Установить перевод")}». Оригинал сохранится в резервной копии."
-                        + (plan.Profile.EnglishFallbacks > 0 ? " Непереведённые строки останутся на английском до следующего обновления." : ""),
-                Theme.Green);
+                    ? "Игра обновилась и вернула свой язык. Нажмите «Обновить русский язык» — программа сама сделает новую резервную копию, ничего удалять не нужно."
+                        + englishNote
+                    : $"Нажмите «{(updating ? "Обновить русский язык" : "Установить русский язык")}». Программа сохранит копию оригинала, и всё можно будет вернуть как было."
+                        + englishNote,
+                Theme.Green, steps: true);
         }
         else if (plan.PlanAction == "REFUSE_DEV_WRITES_DISABLED")
-            Show("Это сборка для проверки", "Она проверяет файлы, но не устанавливает перевод.",
-                "Для установки скачайте обычный Windows-установщик со страницы релиза.", Theme.Warning);
+            Show("Это тестовая версия программы", "Она только проверяет игру и не устанавливает русский язык.",
+                "Скачайте обычный установщик программы со страницы загрузки автора.", Theme.Warning, steps: false);
         else
-            Show("Нужна проверка", "Патчер пока не может установить перевод.",
-                "Нажмите «Проверить». Если это не помогло, скопируйте подробности для поддержки ниже.", Theme.Warning);
+            Show("Пока нельзя установить", "Программа пока не может установить русский язык.",
+                "Нажмите «Проверить снова». " + SupportIfStuck, Theme.Warning, steps: true);
 
         if (plan.UpdateProblem != null && !plan.UpdateProblemBlocksApply)
-            _noticeLabel.Text += "\n\nПроверка обновлений завершилась с предупреждением; используется ранее проверенный перевод. "
-                + "Подробности доступны для поддержки.";
+            _noticeLabel.Text += "\n\nНе удалось проверить свежий перевод через интернет, поэтому используется уже скачанный.";
         _noticeLabel.Text += PatcherVersionNotice(plan);
         UpdateButtons();
+    }
+
+    private void SetPreparationVisible(bool visible)
+    {
+        _preparation.Visible = visible;
+        _preparationToggle.Text = visible ? "Скрыть инструкцию" : "Как подготовить игру?";
     }
 
     private static string FriendlyCoverage(CliPlanResult plan)
@@ -953,53 +965,46 @@ internal sealed class MainForm : Form
         int untranslated = plan.Profile.EnglishFallbacks;
         int meaningful = applied + Math.Max(0, untranslated);
         string result = meaningful > 0
-            ? $"Русских строк: {applied:N0} из {meaningful:N0}."
-            : $"Русских строк: {applied:N0}.";
+            ? $"Переведено строк: {applied:N0} из {meaningful:N0}."
+            : $"Переведено строк: {applied:N0}.";
         if (untranslated > 0)
-            result += $" На английском: {untranslated:N0}.";
-        if (plan.Profile.BaseFallbacks > 0)
-            result += $" Пустых или служебных записей без изменений: {plan.Profile.BaseFallbacks:N0}.";
+            result += $" Пока на английском: {untranslated:N0}.";
         return result;
     }
 
-    private static void RenderCompatibilityFailure(CliPlanResult plan, Action<string, string, string, Color> show)
+    private static void RenderCompatibilityFailure(CliPlanResult plan, Action<string, string, string, Color, bool> show)
     {
         CompatibilityFailureInfo failure = plan.CompatibilityFailure!;
-        string files = $"Файлы найдены: EN {plan.Observed.EnglishContent ?? "версия не прочитана"}, "
-            + $"UK {plan.Observed.BaseContent ?? "версия не прочитана"}. ";
         switch (failure.Code)
         {
             case "runtime-state-unreadable":
             case "runtime-backup-unavailable":
             case "runtime-state-untrusted":
             case "journal-authentication":
-                show("Нужно проверить предыдущую установку",
+                show("Нужно проверить прошлую установку",
                     failure.Code == "runtime-backup-unavailable"
-                        ? "Не удалось прочитать резервную копию прошлой установки перевода."
-                        : "Не удалось подтвердить сведения о прошлой установке перевода.",
-                    "Скопируйте подробности для поддержки и отправьте автору. Не удаляйте состояние патчера или резервные копии. "
-                        + "Переустановка игры не исправит эти сведения.", Theme.Warning);
+                        ? "Программа не может прочитать резервную копию от прошлой установки русского языка."
+                        : "Программа не может подтвердить, как русский язык был установлен в прошлый раз.",
+                    "Ничего не удаляйте и не переустанавливайте игру. " + SupportHint, Theme.Warning, false);
                 break;
             case "catalog-no-current-matches":
-                show("Для этих текстов нужен свежий перевод", files
-                    + $"Совпадающих русских строк: {failure.AppliedTranslations ?? 0:N0}. "
-                    + $"Без актуального перевода: {failure.EnglishFallbacks ?? 0:N0}.",
-                    "Нажмите «Проверить» позже. Патчер применяет доступную часть перевода, когда совпадают исходные тексты; "
-                        + "сейчас подходящих строк нет. Удалять языковые файлы или переустанавливать игру не нужно.", Theme.Warning);
+                show("Для этих текстов нужен свежий перевод",
+                    $"Игра обновила тексты, а перевод для них ещё не готов. Строк без перевода: {failure.EnglishFallbacks ?? 0:N0}.",
+                    "Ничего делать не нужно. Загляните позже и нажмите «Проверить снова» — программа сама скачает перевод, когда он выйдет.",
+                    Theme.Warning, false);
                 break;
             case "signed-profile-unavailable":
-                show("Подходящий перевод пока недоступен", files + "Эта ветка языковых данных ещё не поддерживается.",
-                    "Нажмите «Проверить» позже — подходящий пакет загрузится автоматически после публикации. "
-                        + "Переустанавливать игру или удалять файлы не нужно.", Theme.Warning);
+                show("Подходящий перевод пока недоступен", "Игра обновилась, а русский перевод для этой версии ещё не готов.",
+                    "Ничего делать не нужно. Загляните позже и нажмите «Проверить снова» — программа сама скачает перевод, когда он выйдет.",
+                    Theme.Warning, false);
                 break;
             default:
-                show("Не удалось проверить языковые файлы", files
-                    + (failure.Code == "runtime-container-unsupported" ? "Этот формат пока не поддерживается."
+                show("Не получается проверить языки игры",
+                    failure.Code == "runtime-container-unsupported" ? "Эта версия игры пока не поддерживается."
                         : failure.Code is "runtime-input-access-denied" or "runtime-input-unavailable"
-                            ? "Не удалось получить доступ к необходимым файлам."
-                            : "Структура английского и украинского пакетов не прошла проверку совместимости."),
-                    "Полностью закройте игру и лаунчер, затем нажмите «Проверить». Если сообщение осталось, "
-                        + "скопируйте подробности для поддержки. Не переименовывайте и не удаляйте файлы.", Theme.Warning);
+                            ? "Программе не удалось открыть языковые файлы игры."
+                            : "Языковые файлы игры выглядят не так, как ожидалось.",
+                    CloseGameHint + " " + SupportIfStuck, Theme.Warning, true);
                 break;
         }
     }
@@ -1017,32 +1022,30 @@ internal sealed class MainForm : Form
         }
         string list = string.Join(", ", conflicts.Take(4).Select(Compact));
         if (conflicts.Length > 4) list += $" и ещё {conflicts.Length - 4}";
-        return "Ещё работают: " + list + ". Число в скобках — PID процесса. ";
+        return "Сейчас открыто: " + list + ". ";
     }
 
     private static string FriendlyRevisionDifference(CliPlanResult plan)
     {
         return plan.Diagnostic.Component switch
         {
-            "english-source" => $"Изменился английский текст игры: у вас база № {plan.Observed.EnglishReleaseRevision?.ToString() ?? "?"}, "
-                + $"перевод подготовлен для № {plan.Profile.EnglishReleaseRevision}.",
-            "ukrainian-base" => $"Изменилась украинская база: у вас № {plan.Observed.BaseReleaseRevision?.ToString() ?? "?"}, "
-                + $"перевод подготовлен для № {plan.Profile.BaseReleaseRevision}.",
-            "catalog-sha256" => "Файл перевода отсутствует или повреждён.",
-            "version-stamp" => "Игра обновила сведения о файлах языка.",
-            _ => "Файлы языка отличаются от ожидаемых; подробности доступны ниже."
+            "english-source" => "Игра обновила английские тексты.",
+            "ukrainian-base" => "Игра обновила украинские тексты.",
+            "catalog-sha256" => "Файл перевода не скачался или повреждён.",
+            "version-stamp" => "Игра обновила свои языковые файлы.",
+            _ => "Языковые файлы игры отличаются от ожидаемых."
         };
     }
 
     private void RenderFailure(string message)
     {
-        SetBadge("ОШИБКА ПРОВЕРКИ", Theme.Danger);
-        _versionLabel.Text = "Версия: не подтверждена";
-        _stateLabel.Text = "Состояние: проверка не завершена";
+        SetBadge("Проверка не удалась", Theme.Danger);
+        _versionLabel.Text = "Версия программы: не определена";
+        _stateLabel.Text = "Не получилось проверить игру.";
         _stateLabel.ForeColor = Theme.Danger;
-        _noticeLabel.Text = "Не удалось завершить проверку. Нажмите «Проверить» ещё раз. Если ошибка повторяется, "
-            + "скопируйте подробности для поддержки ниже.";
+        _noticeLabel.Text = "Нажмите «Проверить снова». " + SupportIfStuck;
         _noticeLabel.ForeColor = Theme.Danger;
+        SetPreparationVisible(true);
         UpdateButtons();
     }
 
@@ -1086,7 +1089,7 @@ internal sealed class MainForm : Form
         SetBadge("Идёт проверка", Theme.Muted);
         _stateLabel.Text = summary;
         _stateLabel.ForeColor = Theme.Muted;
-        _noticeLabel.Text = "Подождите окончания проверки. Перевод игры пока не изменяется.";
+        _noticeLabel.Text = "Подождите немного. Пока программа только смотрит, в игре ничего не меняется.";
         _noticeLabel.ForeColor = Theme.Text;
     }
 
@@ -1104,10 +1107,10 @@ internal sealed class MainForm : Form
         if (!_busy) return;
         if (percent >= 100)
         {
-            SetBusyStage("Загрузка завершена. Проверяем установщик");
+            SetBusyStage("Скачано. Проверяем файл");
             return;
         }
-        _busyStage = "Загружаем новую версию патчера";
+        _busyStage = "Скачиваем новую версию программы";
         _downloadPercent = Math.Clamp(percent, 0, 100);
         _operationProgress.Style = ProgressBarStyle.Continuous;
         _operationProgress.Value = _downloadPercent.Value;
@@ -1126,8 +1129,8 @@ internal sealed class MainForm : Form
         string progress = _downloadPercent.HasValue ? $" · {_downloadPercent}%" : string.Empty;
         _busyLabel.Text = $"{_busyStage}{progress} · {time}";
         _operationHint.Text = _mutationBusy
-            ? "Не закрывайте патчер и не запускайте игру до завершения."
-            : "Пожалуйста, подождите. Окно остаётся доступным, результат появится автоматически.";
+            ? "Не закрывайте эту программу и не запускайте игру, пока она не закончит."
+            : "Подождите немного, результат появится сам.";
     }
 
     private void UpdateButtons()
@@ -1138,14 +1141,14 @@ internal sealed class MainForm : Form
         _applyButton.Text = _lastPlan?.CanRecover == true
             ? "Исправить установку"
             : string.Equals(_lastPlan?.TranslationUpdateKind, "metadata-only", StringComparison.Ordinal)
-                ? "Обновить перевод"
+                ? "Обновить русский язык"
             : _lastPlan?.TranslationUpdateAvailable == true
                 || string.Equals(_lastPlan?.Status, "PatchSupersededByOfficialUpdate", StringComparison.Ordinal)
                 || string.Equals(_lastPlan?.Status, "PatchSupersededByCatalogUpdate", StringComparison.Ordinal)
-                ? "Обновить перевод"
+                ? "Обновить русский язык"
                 : _lastPlan?.IsPatched == true
-                    ? "Перевод установлен"
-                : "Установить перевод";
+                    ? "Русский язык установлен"
+                : "Установить русский язык";
         _applyButton.Enabled = !_busy && (_lastPlan?.CanApply == true || _lastPlan?.CanRecover == true);
         _restoreButton.Enabled = !_busy && _lastPlan?.CanRestore == true;
     }
@@ -1176,9 +1179,9 @@ internal sealed class MainForm : Form
     {
         return plan.ChannelAuthority?.PatcherDisposition switch
         {
-            "UpdateAvailable" => $" Доступен патчер {plan.ChannelAuthority.LatestPatcherVersion}; текущая версия пока совместима.",
-            "TooOld" when plan.CanRestore || plan.CanRecover => $" Для новых данных нужен патчер {plan.ChannelAuthority.MinimumPatcherVersion}; восстановление оригинала по-прежнему доступно.",
-            "TooOld" => $" Для новых данных нужен патчер {plan.ChannelAuthority.MinimumPatcherVersion}.",
+            "UpdateAvailable" => $"\n\nВышла новая версия программы ({plan.ChannelAuthority.LatestPatcherVersion}). Нынешняя тоже работает, но лучше нажать «Обновить программу» вверху.",
+            "TooOld" when plan.CanRestore || plan.CanRecover => $"\n\nДля нового перевода нужна новая версия программы ({plan.ChannelAuthority.MinimumPatcherVersion}): нажмите «Обновить программу» вверху. Вернуть как было можно и сейчас.",
+            "TooOld" => $"\n\nДля нового перевода нужна новая версия программы ({plan.ChannelAuthority.MinimumPatcherVersion}): нажмите «Обновить программу» вверху.",
             _ => string.Empty
         };
     }
@@ -1295,8 +1298,8 @@ internal sealed class MainForm : Form
     private async Task<bool> CheckPatcherUpdateAsync(bool showCurrent)
     {
         if (_busy) return false;
-        SetBusy(true, "Проверяем обновление самого патчера");
-        ShowCheckingStatus("Проверяем версию патчера; затем проверим перевод…");
+        SetBusy(true, "Проверяем, нет ли новой версии программы");
+        ShowCheckingStatus("Проверяем, нет ли новой версии программы, потом проверим игру…");
         bool started = false;
         try
         {
@@ -1306,22 +1309,22 @@ internal sealed class MainForm : Form
             if (update.Version <= installed)
             {
                 AppendLog($"Обновление приложения: установлена актуальная версия {installed.Major}.{installed.Minor}.{installed.Build}.");
-                if (showCurrent) MessageBox.Show(this, "Установлена актуальная версия патчера.", "Обновление приложения",
+                if (showCurrent) MessageBox.Show(this, "У вас самая свежая версия программы.", "Обновление программы",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return false;
             }
             AppendLog($"Доступен патчер {update.Version}. Подпись манифеста проверена.");
             if (MessageBox.Show(this,
-                $"Доступна версия патчера {update.Version}.\n\n{update.Notes}\n\n"
-                + "Скачать и установить сейчас? Патчер закроется и откроется заново после установки. "
-                + "Перевод игры и резервные копии не изменятся. Windows может показать предупреждение о неизвестном издателе.",
-                "Обновление патчера", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                $"Вышла новая версия программы: {update.Version}.\n\n{update.Notes}\n\n"
+                + "Скачать и установить её сейчас? Программа закроется и сама откроется снова. "
+                + "Русский язык в игре не изменится. Windows может показать предупреждение о неизвестном издателе.",
+                "Обновление программы", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return false;
             AppendLog("Скачиваем установщик по подписанному описанию обновления. Проверяем размер, SHA-256 и версию EXE.");
-            SetBusyStage("Подготавливаем загрузку установщика");
+            SetBusyStage("Готовимся скачать новую версию");
             _pendingInstaller = await client.DownloadAsync(update, installed,
                 new Progress<int>(ShowDownloadProgress));
-            SetBusyStage("Запускаем установщик новой версии");
+            SetBusyStage("Запускаем установку новой версии");
             Process? setup = Process.Start(PatcherUpdateClient.CreateInstallerStartInfo(_pendingInstaller));
             if (setup == null) throw new InvalidOperationException("Windows не запустила установщик.");
             setup.Dispose();
@@ -1336,8 +1339,9 @@ internal sealed class MainForm : Form
             _pendingInstaller?.Dispose();
             _pendingInstaller = null;
             AppendLog("Автообновление приложения недоступно: " + exception.Message);
-            if (showCurrent) MessageBox.Show(this, "Обновление не установлено. " + exception.Message,
-                "Обновление патчера", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (showCurrent) MessageBox.Show(this, "Не получилось обновить программу. Проверьте, что интернет работает, и попробуйте ещё раз. "
+                + SupportIfStuck,
+                "Обновление программы", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally { SetBusy(false, string.Empty); }
         if (started) Close(); // Release the running mutex by exiting normally, never kill other applications.
@@ -1398,20 +1402,21 @@ internal sealed class MainForm : Form
     private static string FriendlyMutationError(string detail)
     {
         if (detail.Contains("Another patcher process is already working", StringComparison.OrdinalIgnoreCase))
-            return "Другой экземпляр патчера уже выполняет операцию. Дождитесь её завершения и нажмите «Проверить».";
+            return "Программа уже открыта в другом окне и сейчас занята. Дождитесь, пока она закончит, и нажмите «Проверить снова».";
         if (detail.Contains("Patcher lock file is held", StringComparison.OrdinalIgnoreCase))
-            return "Другой экземпляр патчера уже выполняет операцию. Дождитесь её завершения и нажмите «Проверить».";
+            return "Программа уже открыта в другом окне и сейчас занята. Дождитесь, пока она закончит, и нажмите «Проверить снова».";
         if (detail.Contains("Close the game and launcher", StringComparison.OrdinalIgnoreCase)
             || detail.Contains("running game/launcher", StringComparison.OrdinalIgnoreCase)
             || detail.Contains("Close game/launcher processes", StringComparison.OrdinalIgnoreCase)
             || detail.Contains("Close these game/launcher processes", StringComparison.OrdinalIgnoreCase))
-            return "Полностью закройте игру и лаунчер, включая значок в системном трее, затем повторите проверку.";
+            return "Игра ещё открыта. Закройте игру и окно запуска (лаунчер), в том числе значок рядом с часами Windows, потом нажмите «Проверить снова».";
         if (detail.Contains("Translation catalog", StringComparison.OrdinalIgnoreCase))
-            return "Файл перевода отсутствует или повреждён. Нажмите «Проверить» при доступной сети — патчер повторно скачает данные перевода.";
+            return "Файл перевода не скачался или повреждён. Проверьте, что интернет работает, и нажмите «Проверить снова» — программа скачает его заново.";
         if (detail.Contains("exact compatible original tuple", StringComparison.OrdinalIgnoreCase)
             || detail.Contains("pinned", StringComparison.OrdinalIgnoreCase))
-            return "Проверенные исходные файлы или состояние игры изменились. Нажмите «Проверить»: патчер продолжит только для точного профиля или строго совместимой ревизии с английским резервом.";
-        return detail.StartsWith("ERROR: ", StringComparison.OrdinalIgnoreCase) ? detail[7..].Trim() : detail;
+            return "Пока программа работала, файлы игры изменились. Нажмите «Проверить снова».";
+        // The full CLI output is already in the support log; the dialog stays short.
+        return "Что-то пошло не так. " + SupportHint;
     }
 
     private static bool IsExpectedOperationException(Exception exception)
@@ -1430,8 +1435,8 @@ internal sealed class MainForm : Form
         eventArgs.Cancel = true;
         MessageBox.Show(
             this,
-            "Дождитесь завершения текущей проверки или транзакции. Игра и её процессы оболочка не запускает и не завершает.",
-            "Операция выполняется",
+            "Подождите, программа ещё работает. Окно можно будет закрыть, когда она закончит.",
+            "Подождите",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
     }

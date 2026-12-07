@@ -36,7 +36,7 @@ internal static class Program
             foreach (Control control in Descendants(form)) control.CreateControl();
             Layout(form);
             AssertPinned(form, "idle");
-            Invoke(form, "SetBusy", true, "Устанавливаем перевод и проверяем результат");
+            Invoke(form, "SetBusy", true, "Устанавливаем русский язык");
             Application.DoEvents();
             Layout(form);
             AssertPinned(form, "busy");
@@ -57,7 +57,7 @@ internal static class Program
             if (args.Length == 2 && args[0] == "--screenshots")
             {
                 MainFormType.GetField("_mutationBusy", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(form, true);
-                Invoke(form, "SetBusyStage", "Устанавливаем перевод и проверяем результат");
+                Invoke(form, "SetBusyStage", "Устанавливаем русский язык");
                 Layout(form);
                 string directory = Path.GetFullPath(args[1]);
                 Directory.CreateDirectory(directory);
@@ -102,9 +102,12 @@ internal static class Program
                 "Specific English-file failure was replaced with generic Ukrainian download advice.");
             Require(Field<Label>(form, "_noticeLabel").Text.Contains("Invokers (1234)"),
                 "Local input diagnostics hid a simultaneously running game.");
-            Require(Field<Label>(form, "_versionLabel").Text.Contains("Языковые данные: 0.61.0")
-                && !Field<Label>(form, "_versionLabel").Text.Contains("1506"),
-                "Client version was mislabeled as the LOC1 language family.");
+            Require(Field<Label>(form, "_versionLabel").Text.Contains("Версия программы: 3.1.11")
+                && !Field<Label>(form, "_versionLabel").Text.Contains("1506")
+                && !Field<Label>(form, "_versionLabel").Text.Contains("0.61.0"),
+                "Language-file identities belong in the support log, not in the player-facing version line.");
+            Require(Field<Button>(form, "_preparationToggle").Text == "Скрыть инструкцию",
+                "Preparation steps must be visible while the translation cannot be installed yet.");
         }
         AssertUnavailableProfileAndRootRendering();
         AssertCompatibilityFailureRendering();
@@ -166,16 +169,16 @@ internal static class Program
         Set(profile, "EnglishFallbacks", 2);
         Set(profile, "BaseFallbacks", 1);
         Invoke(form, "RenderPlan", plan);
-        Require(Field<Label>(form, "_statusBadge").Text == "Можно установить частичный перевод"
+        Require(Field<Label>(form, "_statusBadge").Text == "Можно установить русский язык (частично)"
             && Field<Label>(form, "_stateLabel").Text.Contains("5 из 7")
-            && Field<Label>(form, "_stateLabel").Text.Contains("На английском: 2")
+            && Field<Label>(form, "_stateLabel").Text.Contains("Пока на английском: 2")
             && Field<Button>(form, "_applyButton").Enabled,
             "Verified partial translation must display both matched rows and English fallback and permit Apply.");
 
         Set(plan, "Status", "PatchSupersededByOfficialUpdate");
         Set(plan, "PlanAction", "READY_TO_REAPPLY_AFTER_GAME_UPDATE");
         Invoke(form, "RenderPlan", plan);
-        Require(Field<Label>(form, "_statusBadge").Text == "Можно обновить перевод"
+        Require(Field<Label>(form, "_statusBadge").Text == "Можно обновить русский язык"
             && Field<Label>(form, "_noticeLabel").Text.Contains("новую резервную копию")
             && !Field<Label>(form, "_noticeLabel").Text.Contains("отправьте автору")
             && Field<Button>(form, "_applyButton").Enabled,
@@ -198,8 +201,7 @@ internal static class Program
         Set(plan, "PlanAction", "REFUSE_UNKNOWN_OR_INCONSISTENT");
         Invoke(form, "RenderPlan", plan);
         Require(Field<Label>(form, "_statusBadge").Text == "Подходящий перевод пока недоступен"
-            && Field<Label>(form, "_stateLabel").Text.Contains("EN Prod_0.61.1_3")
-            && Field<Label>(form, "_stateLabel").Text.Contains("UK Prod_0.61.1_5")
+            && !Field<Label>(form, "_stateLabel").Text.Contains("Prod_")
             && !Field<Label>(form, "_noticeLabel").Text.Contains("загрузите в игре"),
             "A valid but unsupported tuple must not be described as missing game files.");
         Require(!Field<Button>(form, "_applyButton").Enabled,
@@ -213,7 +215,7 @@ internal static class Program
         Set(plan, "Status", "MissingFiles");
         Set(plan, "LocalProblem", null!);
         Invoke(form, "RenderPlan", plan);
-        Require(Field<Label>(form, "_statusBadge").Text == "Набор файлов языка не найден",
+        Require(Field<Label>(form, "_statusBadge").Text == "Языки игры не найдены",
             "Actually missing files must keep the dedicated missing-files explanation.");
 
         Set(plan, "Status", "CompatibleOriginal");
@@ -221,14 +223,14 @@ internal static class Program
         Set(plan, "NonstandardRootVerified", true);
         Set(plan, "PlanAction", "REFUSE_NONSTANDARD_CACHE_ROOT");
         Invoke(form, "RenderPlan", plan);
-        Require(Field<Label>(form, "_statusBadge").Text == "Нестандартная папка — только проверка"
-            && Field<Label>(form, "_noticeLabel").Text.Contains("не будет изменять файлы")
+        Require(Field<Label>(form, "_statusBadge").Text == "Эта папка не подходит для установки"
+            && Field<Label>(form, "_stateLabel").Text.Contains("не будет изменять файлы")
             && !Field<Button>(form, "_applyButton").Enabled
             && !Field<Button>(form, "_restoreButton").Enabled,
             "Nonstandard root must be a visible read-only refusal, not a misleading ready state.");
         Set(plan, "Status", "InconsistentState");
         Invoke(form, "RenderPlan", plan);
-        Require(Field<Label>(form, "_statusBadge").Text == "Нестандартная папка — только проверка",
+        Require(Field<Label>(form, "_statusBadge").Text == "Эта папка не подходит для установки",
             "An unrelated standard-root patch state must not hide a verified nonstandard-root refusal.");
     }
 
@@ -248,9 +250,11 @@ internal static class Program
         MainFormType.GetField("_lastPlan", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(form, plan);
         Invoke(form, "RenderPlan", plan);
         Require(Field<Label>(form, "_statusBadge").Text == "Русский язык установлен"
-            && Field<Label>(form, "_noticeLabel").Text.Contains("Повторная установка не нужна"),
+            && Field<Label>(form, "_noticeLabel").Text.Contains("Готово!")
+            && Field<Label>(form, "_noticeLabel").Text.Contains("Не меняйте язык")
+            && Field<Button>(form, "_preparationToggle").Text == "Как подготовить игру?",
             "An authenticated installed translation must have an unambiguous success state.");
-        Require(Field<Button>(form, "_applyButton").Text == "Перевод установлен"
+        Require(Field<Button>(form, "_applyButton").Text == "Русский язык установлен"
             && !Field<Button>(form, "_applyButton").Enabled && Field<Button>(form, "_restoreButton").Enabled,
             "An installed translation must not suggest reinstalling it or lose an authorized restore action.");
 
@@ -258,8 +262,8 @@ internal static class Program
         Set(plan, "UpdateProblemBlocksApply", true);
         Invoke(form, "RenderPlan", plan);
         Require(Field<Label>(form, "_statusBadge").Text == "Русский язык установлен"
-            && Field<Label>(form, "_noticeLabel").Text.Contains("Обновление перевода пока недоступно")
-            && Field<Label>(form, "_noticeLabel").Text.Contains("установленный перевод сохранён")
+            && Field<Label>(form, "_noticeLabel").Text.Contains("обновление перевода пока не скачалось")
+            && Field<Label>(form, "_noticeLabel").Text.Contains("установленный русский язык на месте")
             && !Field<Button>(form, "_applyButton").Enabled,
             "A blocked update must not hide a verified installation or enable Apply.");
 
@@ -267,7 +271,7 @@ internal static class Program
         Set(plan, "CanRestore", false);
         Invoke(form, "RenderPlan", plan);
         Require(Field<Label>(form, "_statusBadge").Text == "Русский язык установлен"
-            && Field<Label>(form, "_noticeLabel").Text.Contains("закройте игру и лаунчер")
+            && Field<Label>(form, "_noticeLabel").Text.Contains("закройте игру и окно запуска (лаунчер)")
             && !Field<Button>(form, "_restoreButton").Enabled,
             "Running processes must prevent mutations without implying the installed translation disappeared.");
 
@@ -281,9 +285,9 @@ internal static class Program
         Set(diagnostic, "Kind", "local-state");
         Set(diagnostic, "Component", "patch-state");
         Invoke(form, "RenderPlan", plan);
-        Require(Field<Label>(form, "_statusBadge").Text == "Нужно проверить предыдущую установку"
-            && !Field<Label>(form, "_stateLabel").Text.Contains("Файлы игры изменились")
-            && Field<Button>(form, "_applyButton").Text == "Установить перевод",
+        Require(Field<Label>(form, "_statusBadge").Text == "Нужно проверить прошлую установку"
+            && !Field<Label>(form, "_stateLabel").Text.Contains("изменила свои файлы")
+            && Field<Button>(form, "_applyButton").Text == "Установить русский язык",
             "Unverified historical state must not be presented as an installed translation or corrupt game files.");
         Set(plan, "Status", "PatchedByThisTool");
         Set(plan, "ProcessConflicts", Array.Empty<string>());
