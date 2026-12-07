@@ -15,3 +15,34 @@
 
 Если в этом файле есть более строгие правила удаления, действуют они; учёт в манифесте обязателен всегда.
 <!-- disk-hygiene:end -->
+
+# InvokersRu — rules for agents
+
+Windows patcher that puts a Russian translation into Invokers: Titan Legacy (replaces the Ukrainian language slot),
+plus the Codex pipeline that keeps the translation current. Players are non-technical; the owner reads Russian.
+
+## Read before working
+
+1. `kb/INDEX.md`, then only the one or two cards for your task. Project facts live in `kb/`, not in agent memory.
+   A card that disagrees with the code is fixed in the same change.
+2. Large docs in `docs/` only through a link from a card, only the needed section. History: `CHANGELOG.md`.
+3. Routine work goes to Codex through `scripts/agents/Invoke-CodexTask.ps1` (`kb/workflow/codex-delegation.md`);
+   the orchestrator reviews, tests and commits. Agent-to-agent text is English; owner reports are Russian, ≤ 10 lines.
+
+## Boundaries
+
+- Signing key `%LOCALAPPDATA%\InvokersRuReleaseKeys\update-signing-v1`: never read, print, copy or commit it.
+- Publishing a translation release, a patcher release or a renewed signature reaches every player: only when the
+  owner asks for it. Commits and pushes to `main` at the end of a task are allowed when the owner asked for them.
+- The player's game folder (`%USERPROFILE%\AppData\LocalLow\Hit_Zone`) is read-only for agents; never write there
+  and never close running game processes. Tests use hard-linked copies under `work\`.
+- Shipped patchers parse signed JSON strictly (unknown fields are rejected): any manifest/profile schema change
+  needs a new channel version, never an in-place field addition.
+- Safety logic (Core transactions, backups, verifier, protection checks) changes only with tests; GUI changes are
+  checked in the real window (`kb/infra/quirks.md`), not only by layout tests.
+- Edit the original function or rule instead of adding an override next to it.
+
+## Tests
+
+`kb/workflow/testing.md`. Minimum for C# changes: build the touched projects with `work\dotnet-sdk-10.0.302\dotnet.exe`,
+smoke tests `--fixture-free-only`, GUI layout tests when `src/InvokersRu.Gui` changed.
