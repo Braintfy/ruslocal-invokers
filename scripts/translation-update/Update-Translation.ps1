@@ -80,9 +80,14 @@ function Get-Revision([string]$ContentVersion) {
     return ($ContentVersion -replace '[^A-Za-z0-9]', '')
 }
 
-function Get-Head([string]$Destination) {
+function Get-Head([string]$Destination, [switch]$Discard) {
     RuTool fetch-channel --repository-root $repo --output-directory $Destination | Out-Null
-    Read-Json (Join-Path $Destination 'channel-head.json')
+    $result = Read-Json (Join-Path $Destination 'channel-head.json')
+    if ($Discard) { Remove-Item -LiteralPath $Destination -Recurse -Force }
+    return $result
+}
+function Remove-Paths([string[]]$Paths) {
+    foreach ($path in $Paths) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
 }
 
 function Assert-FreeSpace {
@@ -149,7 +154,7 @@ function New-SignedRelease([string]$Catalog, [string]$Compatibility, [string]$Ou
 }
 
 function Confirm-Published([UInt64]$Sequence, [string]$Scratch) {
-    $check = Get-Head $Scratch
+    $check = Get-Head $Scratch -Discard
     if ([UInt64]$check.sequence -ne $Sequence) { throw "Канал отдаёт выпуск $($check.sequence), ожидался $Sequence." }
     Say "Проверено: канал отдаёт выпуск $Sequence, подпись действует до $($check.expires_utc)."
 }
@@ -177,6 +182,7 @@ if ($Action -eq 'Renew') {
         -Title "Translation data $($signed.Sequence) — renewed signature" -Notes ([IO.File]::ReadAllText($notes)) `
         -TargetCommit $commit -Sequence $signed.Sequence -PreviousEnvelopeSha256 $head.envelope_sha256 -ScratchDirectory (Join-Path $work 'verify')
     Confirm-Published $signed.Sequence (Join-Path $work 'check')
+    Remove-Paths @((Join-Path $work 'previous'), (Join-Path $work 'verify'))
     Say "Готово: $url"
     exit 0
 }
@@ -189,7 +195,7 @@ if ($Action -eq 'Publish') {
     . (Join-Path $PSScriptRoot 'github-release.ps1')
     if ($DryRun) { Use-DryRunKey } else { Initialize-GitHubRelease }
     Step 'Проверяю, что канал не изменился после подготовки'
-    $head = Get-Head (Join-Path $work ('head-' + [Guid]::NewGuid().ToString('N')))
+    $head = Get-Head (Join-Path $work ('head-' + [Guid]::NewGuid().ToString('N'))) -Discard
     if ($head.envelope_sha256 -cne $plan.previous_envelope_sha256) {
         Stop-WithAdvice 'После подготовки кто-то опубликовал другой выпуск. Запустите подготовку заново.'
     }
@@ -238,6 +244,7 @@ if ($Action -eq 'Publish') {
     Confirm-Published $signed.Sequence (Join-Path $work ('check-' + [Guid]::NewGuid().ToString('N')))
     $plan | Add-Member -NotePropertyName published -NotePropertyValue $url -Force
     Write-Json (Join-Path $work 'release-plan.json') $plan
+    Remove-Paths @((Join-Path $work 'snapshot'), (Join-Path $work 'previous'), $plan.plain_catalog, $plan.enriched_catalog, (Join-Path $work 'verify'))
     Say "Готово. Игроки получат перевод, нажав «Проверить» в патчере: $url"
     exit 0
 }
@@ -329,6 +336,7 @@ $rebound = Join-Path $work 'catalog.rebound.jsonl'
 if (-not (Test-Path -LiteralPath $rebound)) {
     $rebind = (RuPy rebind --catalog $catalogPath --pairs $pairs --output $rebound) | ConvertFrom-Json
     Write-Json (Join-Path $work 'rebind-report.json') $rebind
+    Remove-Item -LiteralPath $pairs
 }
 $rebind = Read-Json (Join-Path $work 'rebind-report.json')
 Say "Без изменений: $($rebind.fresh); новая украинская подсказка: $($rebind.hint_rebound); изменён английский: $($rebind.stale_source); новые строки в игре: $($rebind.new_in_game)."
@@ -394,6 +402,7 @@ foreach ($layer in $layers) {
 $enriched = Join-Path $work 'ru_RU.enriched.jsonl'
 if (Test-Path -LiteralPath $enriched) { Remove-Item -LiteralPath $enriched }
 Move-Item -LiteralPath $previousCatalog -Destination $enriched
+Remove-Item -LiteralPath $historyDir -Recurse -Force
 $enrichedSha = Hash $enriched
 
 # 7. Register this game version and certify exact profiles.
@@ -411,9 +420,9 @@ function Register-Snapshot([string]$English, [string]$Base, $EnglishInfo, $BaseI
     $dir = Join-Path $snapshotsRoot $id
     if (Test-Path -LiteralPath $dir) { throw "Profile id $id already exists with different files." }
     New-Item -ItemType Directory -Path $dir | Out-Null
-    Copy-Item -LiteralPath $English -Destination (Join-Path $dir 'dl_en_US.bin')
-    Copy-Item -LiteralPath $Base -Destination (Join-Path $dir 'dl_uk_UA.bin')
-    Copy-Item -LiteralPath $stamp -Destination (Join-Path $dir 'uk_UA.bin.src')
+    New-Item -ItemType HardLink -Path (Join-Path $dir 'dl_en_US.bin') -Target $English | Out-Null
+    New-Item -ItemType HardLink -Path (Join-Path $dir 'dl_uk_UA.bin') -Target $Base | Out-Null
+    New-Item -ItemType HardLink -Path (Join-Path $dir 'uk_UA.bin.src') -Target $stamp | Out-Null
     [IO.File]::WriteAllText((Join-Path $dir 'registered.txt'), [DateTime]::UtcNow.ToString('o') + "`n", $utf8)
     $script:newSnapshots += $id
     return $id
@@ -494,6 +503,7 @@ $plan = [ordered]@{
     notes_file = $notesFile
 }
 Write-Json (Join-Path $work 'release-plan.json') $plan
+Remove-Paths @($rebound)
 Step 'Готово к публикации'
 Say "Переведено текстов: $($translated.accepted); осталось на английском: $failedJobs; помечено «проверить человеком»: $($merge.flagged_results)."
 Say "Текст для игроков (можно отредактировать): $notesFile"
