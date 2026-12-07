@@ -75,7 +75,7 @@ internal sealed class CliPlanResult
 
     private static readonly HashSet<string> KnownLocalProblems = new(StringComparer.Ordinal)
     {
-        "journal-authentication", "runtime-cache-input", "signed-profile-unavailable",
+        "journal-authentication", "runtime-cache-input", "runtime-cache-mixed-languages", "signed-profile-unavailable",
         "runtime-state-unreadable", "runtime-backup-unavailable", "runtime-state-untrusted",
         "runtime-input-access-denied", "runtime-input-unavailable", "runtime-container-unsupported",
         "runtime-structure-incompatible", "catalog-no-current-matches"
@@ -220,6 +220,14 @@ internal sealed class CliPlanResult
 
     [JsonIgnore]
     public bool IsPatched => string.Equals(Status, "PatchedByThisTool", StringComparison.Ordinal);
+
+    // The game downloads only the language selected in its settings. After a game update the English file
+    // stays from the previous version until the player opens the game in English once.
+    [JsonIgnore]
+    public bool HasMixedLanguageVersions => string.Equals(LocalProblem, "runtime-cache-mixed-languages", StringComparison.Ordinal)
+        || !string.IsNullOrWhiteSpace(Observed.EnglishContentGuid)
+        && !string.IsNullOrWhiteSpace(Observed.BaseContentGuid)
+        && !string.Equals(Observed.EnglishContentGuid, Observed.BaseContentGuid, StringComparison.Ordinal);
 
     [JsonIgnore]
     public bool IsVersionRisk => string.Equals(Status, "UnknownBuild", StringComparison.Ordinal)
@@ -368,7 +376,7 @@ internal sealed class CliPlanResult
         Require(LocalProblem != "journal-authentication"
                 || Status == "InconsistentState" && Journal == null && !RestoreRecoveryAuthorized,
             "причина аутентификации журнала противоречит состоянию установки");
-        Require(LocalProblem != "runtime-cache-input"
+        Require(LocalProblem is not ("runtime-cache-input" or "runtime-cache-mixed-languages")
                 || !CanApply && Update == null && UpdateProblemBlocksApply
                     && !TranslationUpdateAvailable,
             "ошибка чтения языковых файлов не может разрешать установку перевода");

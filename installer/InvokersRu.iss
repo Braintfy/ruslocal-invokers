@@ -92,7 +92,8 @@ Name: "{autoprograms}\InvokersRu"; Filename: "{app}\InvokersRu.Gui.exe"; Working
 ; Only a user-confirmed self-update restarts the fixed GUI. No game or scripts.
 Filename: "{app}\InvokersRu.Gui.exe"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: IsSelfUpdate
 
-; No [Registry], [Tasks], or service entries.
+; No [Registry], [Tasks], or service entries. The GUI itself may add one HKCU Run value ("InvokersRu")
+; when the player turns on automatic updates; uninstall removes it.
 ; The small [Code] guard below only enforces the one fixed per-user directory,
 ; including for silent installs and a hostile /DIR command-line override.
 
@@ -336,9 +337,11 @@ begin
   if not Result then
   begin
     if IsRussianUi then
-      SuppressibleMsgBox('Закройте все окна патчера InvokersRu и запустите удаление снова.', mbError, MB_OK, IDOK)
+      SuppressibleMsgBox('Закройте программу InvokersRu и запустите удаление снова. ' +
+        'Если её значок есть рядом с часами Windows, нажмите на него правой кнопкой и выберите «Выйти».', mbError, MB_OK, IDOK)
     else
-      SuppressibleMsgBox('Close all InvokersRu patcher windows and run the uninstaller again.', mbError, MB_OK, IDOK);
+      SuppressibleMsgBox('Close InvokersRu and run the uninstaller again. If its icon is next to the Windows clock, ' +
+        'right-click it and choose Exit.', mbError, MB_OK, IDOK);
   end;
 end;
 
@@ -412,6 +415,8 @@ begin
   begin
     { Downloaded patcher installers are never needed once the patcher is removed. }
     DeleteDataTree(PatcherDataRoot + '\self-update');
+    { The optional "update automatically" mode starts the patcher with Windows; the EXE is gone now. }
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'InvokersRu');
     if UninstallKeepRestoreData then
       Log('Keeping restore data: ' + PatchStateRoot + ' and ' + PatcherDataRoot + '\updates')
     else

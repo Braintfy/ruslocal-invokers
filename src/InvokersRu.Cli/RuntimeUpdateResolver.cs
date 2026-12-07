@@ -725,7 +725,7 @@ namespace InvokersRu.Cli
                 InstalledInspection = installedInspection ?? embedded.InstalledInspection,
                 TranslationUpdateAvailable = false,
                 Source = embedded.Source,
-                LocalProblem = runtimeCacheInput ? "runtime-cache-input" : compatibilityFailure?.Code,
+                LocalProblem = runtimeCacheInput ? InputProblemCode(problem) : compatibilityFailure?.Code,
                 RemoteProblem = compatibilityFailure?.Message ?? problem,
                 // An authenticated current head exists but did not authorize the selected embedded
                 // profile/catalog.  Never attach an unrelated bundle receipt to an embedded write.
@@ -801,6 +801,16 @@ namespace InvokersRu.Cli
                 : "Файл uk_UA.bin.src отсутствует или недоступен. Дождитесь загрузки языковых данных в игре.";
         }
 
+        // The game downloads only the language selected in its settings, so after a game update the English
+        // file stays one version behind until the player opens the game in English once. The GUI turns this
+        // dedicated code into one concrete instruction instead of a generic "cannot read" message.
+        internal const string MixedLanguagePackagesMessage =
+            "Файлы dl_en_US.bin и dl_uk_UA.bin относятся к разным наборам локализации. Обновите оба языка в игре.";
+        internal const string MixedLanguagesProblem = "runtime-cache-mixed-languages";
+
+        private static string InputProblemCode(string problem) =>
+            string.Equals(problem, MixedLanguagePackagesMessage, StringComparison.Ordinal) ? MixedLanguagesProblem : "runtime-cache-input";
+
         private static string DiagnoseUnreadableTuple(string englishPath, string basePath, string stampPath)
         {
             Loc1Document english;
@@ -832,7 +842,7 @@ namespace InvokersRu.Cli
             }
             catch (InvalidOperationException)
             {
-                return "Файлы dl_en_US.bin и dl_uk_UA.bin относятся к разным наборам локализации. Обновите оба языка в игре.";
+                return MixedLanguagePackagesMessage;
             }
             if (!Guid.TryParseExact(baseLocale.ContentGuid, "D", out _)
                 && Loc1ContentFamily.IsCanonical(baseLocale.ContentGuid)
@@ -1686,7 +1696,10 @@ namespace InvokersRu.Cli
             if (!TryReadObserved(cacheRoot, out RuntimeCacheCompatibility? observed,
                     out Loc1Document? target, out string inputProblem))
             {
-                if (embedded.Inspection.Status == InstallationStatus.MissingFiles)
+                // A stale English file is the actionable cause even when the embedded tuple only reads as an
+                // unknown build: never let it surface as "translation not available yet".
+                if (embedded.Inspection.Status == InstallationStatus.MissingFiles
+                    || InputProblemCode(inputProblem) == MixedLanguagesProblem)
                 {
                     embedded.Inspection.Message = inputProblem;
                     return new RuntimeUpdateResolution
@@ -1695,7 +1708,7 @@ namespace InvokersRu.Cli
                         Inspection = embedded.Inspection,
                         CatalogPath = embedded.CatalogPath,
                         Source = embedded.Source,
-                        LocalProblem = "runtime-cache-input",
+                        LocalProblem = InputProblemCode(inputProblem),
                         RemoteProblem = inputProblem,
                         RemoteProblemBlocksApply = true
                     };

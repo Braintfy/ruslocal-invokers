@@ -111,11 +111,49 @@ internal static class Program
         }
         AssertUnavailableProfileAndRootRendering();
         AssertCompatibilityFailureRendering();
+        AssertMixedLanguageVersionsRendering();
         Console.WriteLine("PASS working-area sizing and concise process explanation.");
         Console.WriteLine("PASS precise input-failure rendering and separate client/language identities.");
         Console.WriteLine("PASS absent signed profile, actual missing files, nonstandard root and cleared checking status.");
         Console.WriteLine("PASS installed status survives update warnings; stale state and protection remain refusals.");
         Console.WriteLine("PASS structured compatibility reasons and honest partial coverage rendering.");
+        Console.WriteLine("PASS stale English after a game update asks for one English launch, not support.");
+    }
+
+    // The game downloads only the selected language: after an update English stays one version behind.
+    private static void AssertMixedLanguageVersionsRendering()
+    {
+        using Form form = (Form)Activator.CreateInstance(MainFormType)!;
+        Type planType = MainFormType.Assembly.GetType("InvokersRu.Gui.CliPlanResult", true)!;
+        object plan = Activator.CreateInstance(planType)!;
+        Set(plan, "Status", "PatchSupersededByOfficialUpdate");
+        Set(plan, "PatcherVersion", "3.1.17");
+        Set(plan, "LocalProblem", "signed-profile-unavailable");
+        object protection = planType.GetProperty("ProtectionCheck")!.GetValue(plan)!;
+        Set(protection, "Status", "no-known-markers");
+        object observed = planType.GetProperty("Observed")!.GetValue(plan)!;
+        Set(observed, "EnglishContentGuid", "0.62.6");
+        Set(observed, "BaseContentGuid", "0.63.4");
+        Invoke(form, "RenderPlan", plan);
+        Require(Field<Label>(form, "_statusBadge").Text == "Нужно один раз открыть игру на английском",
+            "Mixed English/Ukrainian versions must name the one fix instead of 'translation not ready'.");
+        Require(Field<Label>(form, "_noticeLabel").Text.Contains("English") && Field<Label>(form, "_noticeLabel").Text.Contains("Українська"),
+            "Mixed-version steps must name both game languages.");
+        Set(observed, "EnglishContentGuid", "0.63.4");
+        Invoke(form, "RenderPlan", plan);
+        Require(Field<Label>(form, "_statusBadge").Text == "Подходящий перевод пока недоступен",
+            "Matching versions must keep the ordinary 'translation not ready' state.");
+
+        // What the real CLI reports for a stale English file: a dedicated input problem without parsed identities.
+        object input = Activator.CreateInstance(planType)!;
+        Set(input, "Status", "MissingFiles");
+        Set(input, "PatcherVersion", "3.1.17");
+        Set(input, "LocalProblem", "runtime-cache-mixed-languages");
+        Set(input, "UpdateProblemBlocksApply", true);
+        Set(planType.GetProperty("ProtectionCheck")!.GetValue(input)!, "Status", "no-known-markers");
+        Invoke(form, "RenderPlan", input);
+        Require(Field<Label>(form, "_statusBadge").Text == "Нужно один раз открыть игру на английском",
+            "The CLI's mixed-languages code must render the one-English-launch instruction.");
     }
 
     private static void AssertCompatibilityFailureRendering()

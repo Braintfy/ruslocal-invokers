@@ -118,6 +118,10 @@ namespace InvokersRu.SmokeTests
                 Require(!RuntimeUpdateResolver.TryReadObserved(cache, out _, out _, out string mixedCorpus)
                     && mixedCorpus.Contains("разным наборам", StringComparison.Ordinal),
                     "Mixed EN/UK corpora were not diagnosed as incompatible.");
+                RuntimeUpdateResolution mixedResolution = RuntimeUpdateResolver.Resolve(
+                    cache, statePath, oldProfile, embeddedCatalogPath: string.Empty, coordinator: null);
+                Require(mixedResolution.LocalProblem == RuntimeUpdateResolver.MixedLanguagesProblem,
+                    $"A stale English download after a game update lost its dedicated mixed-languages code: {mixedResolution.LocalProblem} {mixedResolution.Inspection.Status}.");
                 File.WriteAllBytes(oldEnglishPath, newEnglish);
 
                 File.WriteAllText(sourceStampPath, "0.61.1507:1123186", new UTF8Encoding(false));

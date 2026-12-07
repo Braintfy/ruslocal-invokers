@@ -12,7 +12,7 @@ using Microsoft.Win32;
 
 namespace InvokersRu.Gui;
 
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     private const string RiskAcknowledgement = "I_ACCEPT_LOCAL_MODIFICATION";
     private const string SettingsRegistryPath = @"Software\InvokersRu";
@@ -21,6 +21,12 @@ internal sealed class MainForm : Form
         + "иначе русский пропадёт (тогда просто откройте эту программу ещё раз и нажмите кнопку).";
     private const string SupportHint = "Нажмите «Скопировать для поддержки» и отправьте текст автору.";
     private const string SupportIfStuck = "Если не помогло, нажмите «Скопировать для поддержки» и отправьте текст автору.";
+    private const string MixedLanguageSummary = "Игра обновилась, но английский язык в ней остался от прошлой версии. "
+        + "Игра скачивает только тот язык, который выбран в настройках, а программе нужны оба языка одной версии.";
+    private const string MixedLanguageSteps = "1. Откройте игру, выберите в настройках English и дождитесь главного меню.\n"
+        + "2. Снова выберите «Українська» и дождитесь главного меню.\n"
+        + "3. Закройте игру и окно запуска (лаунчер) и нажмите «Проверить снова».\n"
+        + "Это нужно один раз после обновления игры.";
     private const string CloseGameHint = "Закройте игру и окно запуска (лаунчер), потом нажмите «Проверить снова».";
 
     private readonly CliRunner _cli = new();
@@ -50,8 +56,15 @@ internal sealed class MainForm : Form
     private VerifiedPatcherInstaller? _pendingInstaller;
     private CliPlanResult? _lastPlan;
     private bool _busy;
+    private bool _lastRefreshSucceeded;
+    private readonly CheckBox _autoUpdateBox;
 
     public MainForm()
+        : this(startInTray: false)
+    {
+    }
+
+    public MainForm(bool startInTray)
     {
         _gameRoot = LoadSavedCacheRoot();
         Text = "InvokersRu — русский язык для Titan Legacy";
@@ -101,6 +114,7 @@ internal sealed class MainForm : Form
         help.Controls.Add(_preparationToggle);
         helpCard.Controls.Add(help);
         root.Controls.Add(helpCard);
+        root.Controls.Add(CreateAutoUpdateCard(out _autoUpdateBox));
 
         // The action/progress area never scrolls away, even on a small or high-DPI screen.
         var footer = VerticalLayout();
@@ -188,7 +202,12 @@ internal sealed class MainForm : Form
         root.Controls.Add(detailsLayout);
 
         _pathLabel.Text = _gameRoot;
-        _browseButton.Click += async (_, _) => await FindOrChooseCacheRootAsync();
+        _browseButton.Click += async (_, _) =>
+        {
+            _userFlows++;
+            try { await FindOrChooseCacheRootAsync(); }
+            finally { _userFlows--; }
+        };
         _checkButton.Click += async (_, _) =>
         {
             if (!await CheckPatcherUpdateAsync(showCurrent: false))
@@ -209,6 +228,7 @@ internal sealed class MainForm : Form
             await InitialCheckAsync();
         };
         FormClosing += OnFormClosing;
+        InitializeAutoUpdate(startInTray);
     }
 
     protected override void OnLoad(EventArgs e)
@@ -248,7 +268,12 @@ internal sealed class MainForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _busyTimer?.Dispose();
+        if (disposing)
+        {
+            _busyTimer?.Dispose();
+            _autoTimer?.Dispose();
+            _tray?.Dispose();
+        }
         base.Dispose(disposing);
     }
 
@@ -659,7 +684,8 @@ internal sealed class MainForm : Form
         }
     }
 
-    private async Task<bool> CheckAsync(bool showFailureDialog)
+    // refreshChannel: false only for the background re-check while it waits for the game to close.
+    private async Task<bool> CheckAsync(bool showFailureDialog, bool refreshChannel = true)
     {
         if (_busy) return false;
         SetBusy(true, "Ищем свежий перевод");
@@ -667,17 +693,23 @@ internal sealed class MainForm : Form
         AppendLog("Проверяем стандартный путь, контрольные суммы, версию и запущенные процессы.");
         try
         {
-            AppendLog("Проверяем подписанный канал переводов GitHub. При недоступной сети используется последний проверенный пакет.");
-            CliCommandResult update = await _cli.RunAsync("update-refresh", new[] { "--json" });
-            AppendLog(update.CombinedOutput.Length == 0
-                ? $"Проверка обновлений завершилась с кодом {update.ExitCode} без вывода."
-                : update.CombinedOutput);
+            CliCommandResult? update = null;
+            _lastRefreshSucceeded = false;
+            if (refreshChannel)
+            {
+                AppendLog("Проверяем подписанный канал переводов GitHub. При недоступной сети используется последний проверенный пакет.");
+                update = await _cli.RunAsync("update-refresh", new[] { "--json" });
+                AppendLog(update.CombinedOutput.Length == 0
+                    ? $"Проверка обновлений завершилась с кодом {update.ExitCode} без вывода."
+                    : update.CombinedOutput);
+            }
             SetBusyStage("Проверяем игру");
             CliCommandResult command = await _cli.RunAsync(
                 "cache-plan",
                 new[] { "--json", "--cache-root", _gameRoot });
             CliPlanResult plan = CliPlanResult.Parse(command);
-            string? refreshWarning = CliPlanResult.ExtractUpdateRefreshWarning(update);
+            string? refreshWarning = update == null ? null : CliPlanResult.ExtractUpdateRefreshWarning(update);
+            _lastRefreshSucceeded = update != null && update.ExitCode == 0 && refreshWarning == null;
             if (plan.UpdateProblem == null && !plan.UpdateProblemBlocksApply && refreshWarning != null)
                 plan.UpdateProblem = refreshWarning;
             _lastPlan = plan;
@@ -706,6 +738,19 @@ internal sealed class MainForm : Form
     }
 
     private async Task RestoreAsync()
+    {
+        _userFlows++; // The background update waits while the player's dialogs are open.
+        try
+        {
+            await RestoreFlowAsync();
+        }
+        finally
+        {
+            _userFlows--;
+        }
+    }
+
+    private async Task RestoreFlowAsync()
     {
         bool actionable = await CheckAsync(showFailureDialog: true);
         CliPlanResult? plan = _lastPlan;
@@ -738,6 +783,19 @@ internal sealed class MainForm : Form
     }
 
     private async Task ApplyOrRecoverAsync()
+    {
+        _userFlows++; // The background update waits while the player's dialogs are open.
+        try
+        {
+            await ApplyOrRecoverFlowAsync();
+        }
+        finally
+        {
+            _userFlows--;
+        }
+    }
+
+    private async Task ApplyOrRecoverFlowAsync()
     {
         bool actionable = await CheckAsync(showFailureDialog: true);
         CliPlanResult? plan = _lastPlan;
@@ -816,13 +874,15 @@ internal sealed class MainForm : Form
             MessageBoxDefaultButton.Button2);
         if (confirmation != DialogResult.Yes) return;
 
-        await RunMutationAsync(
+        if (await RunMutationAsync(
             "cache-apply",
             new[] { "--acknowledge-risk", RiskAcknowledgement, "--cache-root", _gameRoot },
-            InstalledDoneText);
+            InstalledDoneText))
+            OfferAutoUpdateOnce();
     }
 
-    private async Task RunMutationAsync(string command, string[] arguments, string successMessage)
+    // interactive: false is the background update from the tray; it reports through the tray icon only.
+    private async Task<bool> RunMutationAsync(string command, string[] arguments, string successMessage, bool interactive = true)
     {
         _mutationBusy = true;
         SetBusy(true, command switch
@@ -839,17 +899,22 @@ internal sealed class MainForm : Form
             if (result.ExitCode != 0)
             {
                 string detail = result.CombinedOutput.Length == 0 ? $"Код завершения: {result.ExitCode}" : result.CombinedOutput;
-                MessageBox.Show(this, FriendlyMutationError(detail), "Не получилось", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
+                if (interactive)
+                    MessageBox.Show(this, FriendlyMutationError(detail), "Не получилось", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
             }
 
-            MessageBox.Show(this, successMessage, "Готово", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (interactive)
+                MessageBox.Show(this, successMessage, "Готово", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return true;
         }
         catch (Exception exception) when (IsExpectedOperationException(exception))
         {
             AppendLog("ОШИБКА: " + exception.Message);
-            MessageBox.Show(this, "Что-то пошло не так. " + SupportHint,
-                "Не получилось", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (interactive)
+                MessageBox.Show(this, "Что-то пошло не так. " + SupportHint,
+                    "Не получилось", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
         }
         finally
         {
@@ -881,6 +946,8 @@ internal sealed class MainForm : Form
                     ? "В игре найдена защита от изменения файлов, поэтому программа ничего не меняет."
                     : "Программа не смогла проверить защиту игры, поэтому ничего не меняет.",
                 "Ничего не удаляйте и не отключайте. " + SupportHint + restoreHint, Theme.Danger, steps: false);
+        else if (plan.HasMixedLanguageVersions && !plan.CanApply && !plan.CanRecover && plan.Status != "RecoveryRequired")
+            Show("Нужно один раз открыть игру на английском", MixedLanguageSummary, MixedLanguageSteps, Theme.Warning, steps: false);
         else if (plan.LocalProblem == "runtime-cache-input")
             Show("Не получается прочитать языки игры", plan.Message,
                 RunningProcessNotice(plan.ProcessConflicts)
@@ -1361,7 +1428,11 @@ internal sealed class MainForm : Form
                 "Обновление программы", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally { SetBusy(false, string.Empty); }
-        if (started) Close(); // Release the running mutex by exiting normally, never kill other applications.
+        if (started)
+        {
+            _exitRequested = true; // A self-update must really exit, not hide in the notification area.
+            Close(); // Release the running mutex by exiting normally, never kill other applications.
+        }
         return started;
     }
 
@@ -1448,6 +1519,7 @@ internal sealed class MainForm : Form
 
     private void OnFormClosing(object? sender, FormClosingEventArgs eventArgs)
     {
+        if (HideToTrayInsteadOfClosing(eventArgs)) return;
         if (!_busy) return;
         eventArgs.Cancel = true;
         MessageBox.Show(
