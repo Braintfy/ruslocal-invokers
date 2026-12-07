@@ -119,6 +119,23 @@ internal sealed class MainForm : Form
         _applyButton.Enabled = _restoreButton.Enabled = false;
         actions.Controls.AddRange(new Control[] { _checkButton, _applyButton, _restoreButton });
         footer.Controls.Add(actions);
+        // A TableLayoutPanel measures its AutoSize row at the footer's minimum width, where the three
+        // buttons wrap onto separate lines; the row then keeps an empty band under the actions. Size the
+        // row from the controls' real heights instead, which also follows wrapping on narrow windows.
+        footer.Layout += (_, _) =>
+        {
+            int height = footer.Padding.Vertical;
+            foreach (Control control in footer.Controls)
+            {
+                if (control.Visible) height += control.Height + control.Margin.Vertical;
+            }
+
+            RowStyle row = shell.RowStyles[1];
+            if (row.SizeType != SizeType.Absolute || Math.Abs(row.Height - height) > 0.5f)
+            {
+                shell.RowStyles[1] = new RowStyle(SizeType.Absolute, height);
+            }
+        };
         _busyLabel = FlowText(_idleStatus, Theme.Text, bold: true);
         _busyLabel.Name = "OperationStatus";
         footer.Controls.Add(_busyLabel);
