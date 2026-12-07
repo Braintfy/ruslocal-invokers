@@ -49,3 +49,7 @@ update-signing-state.json
 pc/platform-tools/
 pc/data/
 pc/*.apk
+
+# Agent worktrees and local disk manifest.
+.claude/worktrees/
+.local/

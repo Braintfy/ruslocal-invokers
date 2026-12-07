@@ -42,6 +42,11 @@ namespace InvokersRu.UpdateReleaseTool
                     case "self-test":
                         RunSelfTest(options);
                         return 0;
+                    case "fetch-channel":
+                        RejectUnknown(options, "repository-root", "output-directory", "patcher-version");
+                        ChannelFetcher.Fetch(Require(options, "repository-root"), Require(options, "output-directory"),
+                            options.TryGetValue("patcher-version", out string? patcherVersion) ? patcherVersion : "3.1.16");
+                        return 0;
                     default:
                         throw new ArgumentException($"Unknown command: {args[0]}");
                 }
@@ -363,6 +368,7 @@ namespace InvokersRu.UpdateReleaseTool
             Console.WriteLine("  build-compatibility --runtime-profile FILE --english-loc1 FILE --base-loc1 FILE");
             Console.WriteLine("    --stamp FILE --catalog FILE --built-loc1 FILE --build-report FILE --output NEW_FILE");
             Console.WriteLine("  self-test --repository-root PATH");
+            Console.WriteLine("  fetch-channel --repository-root PATH --output-directory NEW_DIRECTORY [--patcher-version X.Y.Z]");
             Console.WriteLine("  build-patcher-update --repository-root PATH --installer EXE --version X.Y.Z");
             Console.WriteLine("    --release-tag TAG --sequence N --private-key EXTERNAL_FILE --output-directory NEW_DIRECTORY --notes-file FILE");
         }

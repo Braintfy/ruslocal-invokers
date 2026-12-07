@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Windows GUI: all player-facing texts rewritten in plain Russian for non-technical players. Preparation steps are visible until Russian is installed; the Ukrainian-slot rule is stated explicitly; buttons name the next action ("Установить русский язык", "Проверить снова", "Вернуть как было"). Safety gates and CLI calls are unchanged. The pinned footer no longer reserves an empty band under the buttons. Needs a new patcher release to reach players.
+- Maintainer tooling: `scripts/translation-update/Update-Translation.ps1` prepares a translation update in one command (game snapshot → hint rebinding → Codex translation of new/changed strings with validator-driven retries → history merge → exact-profile certification of all registered game versions), then `-Action Publish` commits, signs and switches the channel, and `-Action Renew` re-signs the current release before its 45-day signature limit. `-DryRun` signs with a throwaway key. Verified by reproducing the seven data 16 exact profiles byte-for-byte.
+- `InvokersRu.UpdateReleaseTool fetch-channel` downloads and signature-verifies the public channel head and exports its catalog and compatibility profiles.
+
 ## Windows 3.1.16 Preview / translation data 16 — 2026-11-19
 
 - Compatible runtime-cache composition accepts a Ukrainian key superset when every English key remains present in the same supported LOC1 family. Ukrainian-only strings and null slots remain unchanged, including the observed two additional keys in UK `Prod_0.62.5_42` versus EN `Prod_0.62.5_33`. Missing/replaced English keys, different families and malformed tables remain refusals. Exact profiles retain their original full-keyset rules.
