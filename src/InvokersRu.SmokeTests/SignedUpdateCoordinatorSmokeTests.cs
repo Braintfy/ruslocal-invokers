@@ -896,11 +896,14 @@ namespace InvokersRu.SmokeTests
                 string catalogDirectory = Path.Combine(root, "cache", "catalogs");
                 string foreign = Path.Combine(catalogDirectory, "notes.txt");
                 File.WriteAllText(foreign, "user file");
-                string freshStage = Path.Combine(catalogDirectory, "." + new string('A', 64) + ".tmp");
-                string oldStage = Path.Combine(catalogDirectory, "." + new string('B', 64) + ".tmp");
+                string freshStage = Path.Combine(catalogDirectory, $".{new string('A', 64)}.{Guid.NewGuid():N}.tmp");
+                string oldStage = Path.Combine(catalogDirectory, $".{new string('B', 64)}.{Guid.NewGuid():N}.tmp");
+                string foreignTemp = Path.Combine(catalogDirectory, ".notes.tmp");
                 File.WriteAllBytes(freshStage, new byte[] { 1 });
                 File.WriteAllBytes(oldStage, new byte[] { 1 });
+                File.WriteAllBytes(foreignTemp, new byte[] { 1 });
                 File.SetLastWriteTimeUtc(oldStage, DateTime.UtcNow.AddDays(-1));
+                File.SetLastWriteTimeUtc(foreignTemp, DateTime.UtcNow.AddDays(-1));
                 Require(Directory.GetFiles(catalogDirectory, "*.jsonl").Length == 3, "Fixture catalogs were not cached.");
 
                 Require(cacheStore.PruneCatalogs(Array.Empty<string>()) == 0
@@ -913,16 +916,32 @@ namespace InvokersRu.SmokeTests
                 Require(newest.Update.Manifest.Sequence == 32, "Unexpected newest bundle.");
                 SignedUpdateState before = stateStore.Load()!;
                 Require(before.LastKnownGood?.Sequence == 31, "Fixture last-known-good is not the previous release.");
+
+                // Another patcher process holds the state lock: prune must back off and delete nothing.
+                using (new FileStream(Path.Combine(root, "state", "signed-update-state.lock"),
+                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                {
+                    Require(coordinator.PruneCatalogCacheAfterInstall(newest, null) == 0
+                        && Directory.GetFiles(catalogDirectory, "*.jsonl").Length == 3,
+                        "Catalogs were pruned while another process held the signed-update state lock.");
+                }
+
                 int deleted = coordinator.PruneCatalogCacheAfterInstall(newest, null);
                 string[] left = Directory.GetFiles(catalogDirectory, "*.jsonl").Select(Path.GetFileName).ToArray()!;
                 Require(deleted == 2 && left.Length == 2
                     && left.Contains(fixtures[2].Update.Manifest.Catalog.UncompressedSha256 + ".jsonl")
                     && left.Contains(fixtures[1].Update.Manifest.Catalog.UncompressedSha256 + ".jsonl")
-                    && File.Exists(foreign) && File.Exists(freshStage) && !File.Exists(oldStage),
+                    && File.Exists(foreign) && File.Exists(foreignTemp) && File.Exists(freshStage) && !File.Exists(oldStage),
                     $"Prune kept the wrong catalogs or touched foreign files: deleted={deleted}, left={string.Join(",", left)}.");
                 Require(coordinator.LoadVerifiedHistory().Count == 3, "Pruning catalogs removed signed envelope history.");
 
+                // The runtime state's catalog is kept even when it is neither head nor last-known-good.
+                string stateCatalog = fixtures[1].Update.Manifest.Catalog.UncompressedSha256;
                 coordinator.ExecuteInstall(newest, () => { });
+                Require(stateStore.Load()!.LastKnownGood?.Sequence == 32, "Install did not promote the newest release.");
+                Require(coordinator.PruneCatalogCacheAfterInstall(newest, stateCatalog) == 0
+                    && File.Exists(Path.Combine(catalogDirectory, stateCatalog + ".jsonl")),
+                    "The catalog recorded in the runtime state was pruned.");
                 Require(coordinator.PruneCatalogCacheAfterInstall(newest, null) == 1
                     && Directory.GetFiles(catalogDirectory, "*.jsonl").Single().EndsWith(
                         fixtures[2].Update.Manifest.Catalog.UncompressedSha256 + ".jsonl", StringComparison.Ordinal)

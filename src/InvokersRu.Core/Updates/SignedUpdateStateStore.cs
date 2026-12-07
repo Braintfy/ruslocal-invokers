@@ -133,6 +133,21 @@ namespace InvokersRu.Core.Updates
             return LoadCore();
         }
 
+        /// <summary>
+        /// Runs <paramref name="action"/> with the current state while holding the cooperative state lock, so no
+        /// other patcher process can accept a newer manifest or record an install in the meantime. A refresh
+        /// records the accepted manifest before it stores the catalog, so a cache prune running inside this lock
+        /// either sees the newer head or finishes before that catalog exists. Throws IOException when busy.
+        /// </summary>
+        public T ExecuteWithStateLocked<T>(Func<SignedUpdateState?, T> action)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+            if (!Directory.Exists(_stateDirectory)) return action(null);
+            EnsureSafeStateDirectory();
+            using FileStream stateLock = OpenLockFile();
+            return action(LoadCore());
+        }
+
         public SignedUpdateVerificationContext CreateVerificationContext(
             DateTimeOffset nowUtc,
             string runningPatcherVersion,

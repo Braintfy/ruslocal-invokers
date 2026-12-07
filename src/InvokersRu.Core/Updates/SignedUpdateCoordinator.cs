@@ -272,24 +272,28 @@ namespace InvokersRu.Core.Updates
             if (!string.IsNullOrWhiteSpace(installedStateCatalogSha256)) keep.Add(installedStateCatalogSha256);
             try
             {
-                SignedUpdateState? state = _stateStore.Load();
-                if (state == null) return 0;
-                if (state.LastKnownGood != null) keep.Add(state.LastKnownGood.CatalogUncompressedSha256);
-                VerifiedSignedUpdate? newest = TryLoadVerified(
-                    state.HighestAcceptedPayloadSha256,
-                    state.HighestAcceptedSequence,
-                    allowExpired: true);
-                if (newest == null) return 0;
-                keep.Add(newest.Manifest.Catalog.UncompressedSha256);
+                // Keep set and deletion both run under the state lock: another patcher process cannot accept
+                // and cache a newer catalog between reading the head and deleting files.
+                return _stateStore.ExecuteWithStateLocked(state =>
+                {
+                    if (state == null) return 0;
+                    if (state.LastKnownGood != null) keep.Add(state.LastKnownGood.CatalogUncompressedSha256);
+                    VerifiedSignedUpdate? newest = TryLoadVerified(
+                        state.HighestAcceptedPayloadSha256,
+                        state.HighestAcceptedSequence,
+                        allowExpired: true);
+                    if (newest == null) return 0;
+                    keep.Add(newest.Manifest.Catalog.UncompressedSha256);
+                    return _cacheStore.PruneCatalogs(keep);
+                });
             }
             catch (Exception exception) when (exception is IOException
                 or InvalidDataException
                 or InvalidOperationException
                 or UnauthorizedAccessException)
             {
-                return 0;
+                return 0; // Busy or unreadable: try again after the next install.
             }
-            return _cacheStore.PruneCatalogs(keep);
         }
 
         public void ExecuteInstall(SignedUpdateBundle bundle, Action installAndVerify)

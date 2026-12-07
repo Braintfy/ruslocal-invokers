@@ -200,7 +200,7 @@ namespace InvokersRu.Core.Updates
                     bool catalog = name.Length == 64 + 6
                         && name.EndsWith(".jsonl", StringComparison.Ordinal)
                         && IsSha256Hex(name.Substring(0, 64));
-                    bool staged = name.StartsWith('.') && name.EndsWith(".tmp", StringComparison.Ordinal);
+                    bool staged = IsStagedName(name);
                     if (catalog && keep.Contains(name.Substring(0, 64))) continue;
                     if (!catalog && !staged) continue; // Not ours: leave it alone.
                     try
@@ -211,6 +211,7 @@ namespace InvokersRu.Core.Updates
                         if (staged && File.GetLastWriteTimeUtc(file) > staleBefore) continue; // May be in use.
                         if ((attributes & FileAttributes.ReadOnly) != 0)
                             File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
+                        AssertSafeExistingDirectories(_catalogDirectory); // Re-check right before deleting.
                         File.Delete(file);
                         deleted++;
                     }
@@ -225,6 +226,21 @@ namespace InvokersRu.Core.Updates
             {
             }
             return deleted;
+        }
+
+        /// <summary>Only <c>.&lt;SHA-256&gt;.&lt;GUID "N"&gt;.tmp</c>, the name StoreContentAddressed stages under.</summary>
+        private static bool IsStagedName(string name)
+        {
+            const int length = 1 + 64 + 1 + 32 + 4;
+            if (name.Length != length || name[0] != '.' || name[65] != '.'
+                || !name.EndsWith(".tmp", StringComparison.Ordinal))
+                return false;
+            if (!IsSha256Hex(name.Substring(1, 64))) return false;
+            foreach (char c in name.Substring(66, 32))
+            {
+                if (!(c is >= '0' and <= '9' or >= 'a' and <= 'f')) return false;
+            }
+            return true;
         }
 
         private static bool IsSha256Hex(string? value)

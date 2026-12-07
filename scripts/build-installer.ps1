@@ -357,7 +357,8 @@ $stageRoot = Join-Path $workRoot 'installer-stage'
 Assert-NoReparsePath -Path $stageRoot -Label 'Installer stage root'
 $stage = Join-Path $stageRoot ([Guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($stage) | Out-Null
-
+# The stage is a full ~170 MB payload copy that only ISCC reads; it is removed when this script ends.
+try {
 foreach ($record in @($manifest.files)) {
     $relative = ([string]$record.path).Replace('/', '\')
     $source = Join-Path $inputFull $relative
@@ -387,6 +388,10 @@ $compilerArguments += $issPath
 if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE." }
 
 $stageManifest = Read-AndVerifyPayload -Directory $stage
+}
+finally {
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+}
 if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
     throw "ISCC.exe reported success but the installer is missing: $installerPath"
 }
@@ -421,7 +426,6 @@ Write-NewUtf8Text -Path $hashSidecarPath -Text "$installerHash *$($installerItem
     payload_signature_verified = $payloadSignatureVerified
     expected_signer_thumbprint = $normalizedExpectedSigner
     inno_sign_tool_configured = -not [string]::IsNullOrWhiteSpace($InnoSignToolName)
-    staged_payload = $stage
     file_count = [int]$stageManifest.file_count
     compiler = $compiler
 } | ConvertTo-Json -Depth 5
