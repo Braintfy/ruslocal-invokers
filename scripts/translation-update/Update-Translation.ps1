@@ -200,6 +200,16 @@ if ($Action -eq 'Publish') {
     if ($DryRun) { Use-DryRunKey } else { Initialize-GitHubRelease }
     Step 'Проверяю, что канал не изменился после подготовки'
     $head = Get-Head (Join-Path $work ('head-' + [Guid]::NewGuid().ToString('N'))) -Discard
+    $signedEnvelope = Join-Path $work 'data-release\update-envelope.json'
+    if (-not $DryRun -and (Test-Path -LiteralPath $signedEnvelope) -and $head.envelope_sha256 -ceq (Hash $signedEnvelope)) {
+        # An earlier attempt switched the channel but stopped before bookkeeping: finish it instead of refusing.
+        $url = "https://github.com/Braintfy/ruslocal-invokers/releases/tag/$($head.release_id)"
+        $plan | Add-Member -NotePropertyName published -NotePropertyValue $url -Force
+        Write-Json (Join-Path $work 'release-plan.json') $plan
+        Remove-Paths @((Join-Path $work 'snapshot'), (Join-Path $work 'previous'), $plan.plain_catalog, $plan.enriched_catalog, (Join-Path $work 'verify'))
+        Say "Канал уже отдаёт выпуск $($head.sequence) из этого запуска. Публикация завершена: $url"
+        exit 0
+    }
     if ($head.envelope_sha256 -cne $plan.previous_envelope_sha256) {
         Stop-WithAdvice 'После подготовки кто-то опубликовал другой выпуск. Запустите подготовку заново.'
     }

@@ -51,7 +51,9 @@ function Test-PublicAsset {
     param([string]$Url, [string]$ExpectedHash, [string]$ScratchDirectory)
     if (-not $Url.StartsWith($script:releasePrefix, [StringComparison]::Ordinal)) { throw "Unexpected download origin: $Url" }
     [IO.Directory]::CreateDirectory($ScratchDirectory) | Out-Null
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
+    # The mutable channel pointer can be served stale by GitHub's CDN for a few minutes after a rename.
+    $attempts = 12
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
         $file = Join-Path $ScratchDirectory ([Guid]::NewGuid().ToString('N') + '.verify')
         try {
             Invoke-WebRequest -Uri $Url -OutFile $file -TimeoutSec 120 -UseBasicParsing
@@ -59,12 +61,14 @@ function Test-PublicAsset {
                 Write-Host "  Проверено скачивание: $Url"
                 return
             }
+            Write-Host "  Попытка $attempt из ${attempts}: GitHub пока отдаёт старую версию, жду обновления кэша..."
+
         } catch {
             Write-Warning "Попытка $attempt скачать $Url не удалась: $($_.Exception.Message)"
         } finally {
             if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
         }
-        if ($attempt -lt 3) { Start-Sleep -Seconds 3 }
+        if ($attempt -lt $attempts) { Start-Sleep -Seconds 20 }
     }
     throw "Public download did not match the expected hash: $Url"
 }
