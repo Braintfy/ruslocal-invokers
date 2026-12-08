@@ -27,13 +27,15 @@ function Invoke-ReleaseApi {
         $arguments.Body = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 10 -Compress))
         $arguments.ContentType = 'application/json; charset=utf-8'
     }
-    Invoke-RestMethod @arguments
+    # Windows PowerShell 5.1 emits a JSON array as one Object[]; unroll it so list callers can filter by property.
+    $response = Invoke-RestMethod @arguments
+    if ($response -is [Array]) { foreach ($item in $response) { $item } } else { $response }
 }
 
 function Send-ReleaseAsset {
     param([long]$ReleaseId, [string]$File, [string]$Name)
     $hash = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant()
-    $assets = Invoke-ReleaseApi GET "releases/$ReleaseId/assets?per_page=100"
+    $assets = @(Invoke-ReleaseApi GET "releases/$ReleaseId/assets?per_page=100")
     $existing = @($assets | Where-Object name -CEQ $Name)
     if ($existing.Count -gt 0) {
         if ($existing.Count -ne 1 -or $existing[0].digest -ne "sha256:$hash") { throw "Conflicting existing asset: $Name" }
