@@ -26,7 +26,9 @@ plus the Codex pipeline that keeps the translation current. Players are non-tech
 1. `kb/INDEX.md`, then only the one or two cards for your task. Project facts live in `kb/`, not in agent memory.
    A card that disagrees with the code is fixed in the same change.
 2. Large docs in `docs/` only through a link from a card, only the needed section. History: `CHANGELOG.md`.
-3. Routine work goes to Codex through `scripts/agents/Invoke-CodexTask.ps1` (`kb/workflow/codex-delegation.md`);
+3. The owner operates releases through the control panel `Пульт InvokersRu.cmd` (`kb/workflow/control-panel.md`);
+   keep its `-Json` status contracts in sync when changing the release scripts.
+4. Routine work goes to Codex through `scripts/agents/Invoke-CodexTask.ps1` (`kb/workflow/codex-delegation.md`);
    the orchestrator reviews, tests and commits. Agent-to-agent text is English; owner reports are Russian, ≤ 10 lines.
 
 ## Boundaries

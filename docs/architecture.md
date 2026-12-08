@@ -91,7 +91,7 @@ for byte in key.encode("utf-8"):
     h = ((h ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
 ```
 
-Проверка: `ui-multibattle-exit-popup-title` → `"Stop Multi-Battle?"`, `ui-player-profile-avatar-frame-unlock-vip-level` → `"Unlocks at VIP Pass Level {0}"`. Это даёт возможность восстанавливать осмысленное имя строки по её хэшу, что полезно для контекста при переводе и для экранного QA: префикс ключа указывает на экран. Патчеру функция не нужна — он работает с готовым набором хэшей, — но для инструментов анализа она снимает главное белое пятно формата. Подробности: [android-client.md](android-client.md).
+Проверка: `ui-multibattle-exit-popup-title` → `"Stop Multi-Battle?"`, `ui-player-profile-avatar-frame-unlock-vip-level` → `"Unlocks at VIP Pass Level {0}"`. Это даёт возможность восстанавливать осмысленное имя строки по её хэшу, что полезно для контекста при переводе и для экранного QA: префикс ключа указывает на экран. Патчеру функция не нужна — он работает с готовым набором хэшей, — но для инструментов анализа она снимает главное белое пятно формата.
 
 Текущий conservative writer поддерживает только пустой collision/key-blob layout, строго возрастающие уникальные hashes и не заполняет sentinel. Для профиля `0.60.1247` сохраняются locale ID `8`, закреплённые ревизии, EN `Prod_0.60.0_68`, UK `Prod_0.60.0_71` и 41 292 ключа. String pool пакуется детерминированно; release tooling повторно проверяет полный raw SHA-256 и композицию до публикации exact-профиля.
 

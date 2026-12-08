@@ -5,6 +5,8 @@ $script:releaseApi = 'https://api.github.com/repos/Braintfy/ruslocal-invokers'
 $script:releasePrefix = 'https://github.com/Braintfy/ruslocal-invokers/releases/download/'
 
 function Initialize-GitHubRelease {
+    # A caller's UTF-8 $OutputEncoding would prefix a BOM and git rejects "missing protocol field".
+    $OutputEncoding = New-Object Text.UTF8Encoding $false
     $credentialLines = "protocol=https`nhost=github.com`n`n" | git credential fill
     if ($LASTEXITCODE -ne 0) { throw 'GitHub credential lookup failed. Run "git push" once to log in.' }
     $credential = @{}

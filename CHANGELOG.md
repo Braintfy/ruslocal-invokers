@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Owner control panel `Пульт InvokersRu.cmd` (`tools/InvokersRu.ControlPanel`): one window with translation status (published release, signature days left, game versions, pending run), patcher status (players' vs. source version, built installer, notes) and repository/disk state; buttons run the existing scripts with confirmations (default "No") and a live log saved to `work\control-panel-logs` for 14 days.
+- `scripts/release-patcher/Release-Patcher.ps1`: patcher release in two commands. `Build` rebuilds the bootstrap catalog from git, publishes, tests and builds the installer from a clean pushed HEAD; `Publish` signs the next sequence, uploads, archives and replaces both download aliases, rewrites the release page and switches the pointer last. Rerunnable, including after a crash mid-build, mid-signing, mid-alias swap or mid-switch; `-DryRun` checks preconditions only.
+- Translation pipeline: choice of engine for Prepare — Codex (subscription), OpenCode (free models with a daily quota) or DeepSeek API (`DEEPSEEK_API_KEY`); all answers pass the same validator, and a malformed result item is retried alone instead of failing its chunk. `Status -Json` for the panel.
+- Translation publish fixes found while publishing data 17: Windows PowerShell 5.1 returned GitHub asset lists as one object (channel switch failed), the CDN serves the old pointer for minutes (verification now retries ~4 min), a rerun after a completed switch now finishes instead of refusing, and a UTF-8 `$OutputEncoding` with BOM broke `git credential fill`.
+- Scripts looked for the SDK in a non-existent `work\dotnet-10`; they now use `work\dotnet-sdk-10.0.302`.
+- Repository cleanup: removed the unsupported Android client and PC/Android helper, scripts of the retired supervised-preview and manual-translation workflow, and unused prompts. README rewritten as a short player guide (download, install, update, undo, support).
+
 ## Windows 3.1.17 Preview — 2026-12-08
 
 - Disk hygiene: after a successful signed install the patcher deletes cached translation versions that no restore or fallback can use (35–130 MB each; on a copy of a long-time player's data 11 files, 429 MB → 1 file, 61 MB). Signed envelope history is kept. 3.1.17 also ships the cleanup committed after 3.1.16 was built: only the restore backup plus one previous backup are kept (same data: 24 → 2 folders, about 376 MB freed), leftover self-update installers are deleted, and uninstall removes patcher data after restoring the original language.

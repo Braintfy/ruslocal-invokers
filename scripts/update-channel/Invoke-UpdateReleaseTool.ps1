@@ -12,7 +12,7 @@ if (-not [IO.File]::Exists($project)) {
     throw "Update release tool project was not found: $project"
 }
 
-$repoLocalDotnet = Join-Path $repositoryRoot 'work\dotnet-10\dotnet.exe'
+$repoLocalDotnet = Join-Path $repositoryRoot 'work\dotnet-sdk-10.0.302\dotnet.exe'
 $dotnet = $null
 if (-not [string]::IsNullOrWhiteSpace($env:INVOKERSRU_DOTNET) -and [IO.File]::Exists($env:INVOKERSRU_DOTNET)) {
     $dotnet = [IO.Path]::GetFullPath($env:INVOKERSRU_DOTNET)

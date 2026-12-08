@@ -15,4 +15,5 @@ Use the cited source files for details; check code when a source document confli
 - [workflow/testing.md](workflow/testing.md) — Selecting checks for code, GUI, packaging or release-tool changes.
 - [translation/update-pipeline.md](translation/update-pipeline.md) — Updating translation catalogs or operating the translation pipeline.
 - [workflow/codex-delegation.md](workflow/codex-delegation.md) — Delegating repository work to Codex workers.
+- [workflow/control-panel.md](workflow/control-panel.md) — Owner control panel and the one-command patcher release (Release-Patcher.ps1).
 - [infra/quirks.md](infra/quirks.md) — Troubleshooting local environment or tooling quirks.

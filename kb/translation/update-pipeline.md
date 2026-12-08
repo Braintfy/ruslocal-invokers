@@ -6,7 +6,8 @@ owns: [scripts/translation-update/**, prompts/translation-update.ru-v5.md, scrip
 sources: [scripts/translation-update/README.md, scripts/translation-update/Update-Translation.ps1, scripts/translation-update/translation_update.py]
 updated: 2026-12-08
 ---
-- **Owner entry point:** `scripts\translation-update\Обновить перевод.cmd` = `Update-Translation.ps1` (Prepare). Then
+- **Owner entry point:** the control panel `Пульт InvokersRu.cmd` (`kb/workflow/control-panel.md`) or
+  `scripts\translation-update\Обновить перевод.cmd` = `Update-Translation.ps1` (Prepare). Then
   `-Action Publish`; `-Action Renew` re-signs the current head; `-Action Status`; `-DryRun` signs with a throwaway TEMP key
   (deleted afterwards) and touches neither git nor GitHub. Owner guide (Russian): `scripts/translation-update/README.md`.
 - **Inputs:** game folder `%USERPROFILE%\AppData\LocalLow\Hit_Zone\Invokers\i18n` (`dl_en_US.bin`, `dl_uk_UA.bin`,
@@ -18,6 +19,12 @@ updated: 2026-12-08
   (plain catalog, byte-identical untouched lines) → `validate` → history chain (`merge_translation_history.py`) →
   register snapshot (hard links in `work\translation-pipeline\snapshots`) → **prune-history** → certify exact profiles
   for up to `-MaxProfiles` (12) snapshots → `release-plan.json`, `notes.ru.txt`.
+- **Engines** (`-Engine`, Prepare only): `codex` (default; needs `codex login`, ChatGPT subscription), `opencode`
+  (OpenCode CLI from PATH or `%LOCALAPPDATA%\Programs\OpenCode\resources\opencode-cli.exe`, read-only `plan` agent,
+  default model `opencode/deepseek-v4.1-flash-free`; free models share a daily quota, "usage limit" stops the chunk),
+  `deepseek` (HTTPS API, key only from the user variable `DEEPSEEK_API_KEY`, default `deepseek-chat`). Non-Codex answers
+  are parsed from free text (`extract_json_object`) and validated by the same CLI importer. `-Action Status -Json`
+  reports `engines.{codex,opencode,deepseek}.ready/detail` and OpenCode free models. `opencode run` needs stdin closed.
 - **Resume:** rerun the same command; the newest run without `release-plan.json` continues (`-Run <name>` to force).
   Codex answers are cached per chunk and in `work\translation-pipeline\codex-cache.jsonl` (keyed by source SHA).
 - **Caps** (`src/InvokersRu.Core/Updates/SignedUpdateModels.cs`): compressed 64 MB, uncompressed 128 MB, 100k records,

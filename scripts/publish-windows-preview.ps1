@@ -264,7 +264,7 @@ else {
     Write-Warning 'UNSIGNED LOCAL BUILD: Windows may show an Unknown publisher/SmartScreen warning. Do not distribute this build as an official release.'
 }
 
-$dotnetCandidate = Join-Path $repoRoot 'work\dotnet-10\dotnet.exe'
+$dotnetCandidate = Join-Path $repoRoot 'work\dotnet-sdk-10.0.302\dotnet.exe'
 if (-not [string]::IsNullOrWhiteSpace($DotNetPath)) {
     $dotnet = Get-RequiredExternalFile -Path $DotNetPath -Label '.NET 10 SDK host'
 }

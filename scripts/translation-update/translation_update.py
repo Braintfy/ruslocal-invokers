@@ -7,11 +7,11 @@ works on JSONL produced by InvokersRu.Cli:
   rebind     keep Russian text whose English source did not change and bind it to the
              current Ukrainian hint (hint-only game updates need no retranslation)
   chunk      split the delta jobs into prompt-sized chunks for Codex
-  translate  run `codex exec` per chunk with a strict JSON schema, validate every
-             answer with the CLI importer and retry the rejected jobs
+  translate  ask a model per chunk (--engine codex | opencode | deepseek) for strict JSON,
+             validate every answer with the CLI importer and retry the rejected jobs
   merge      write the new plain catalog, keeping untouched lines byte-identical
 
-Nothing here talks to any network service except through the local `codex` CLI.
+Network access: the local `codex` or `opencode` CLI, or the DeepSeek API (key from DEEPSEEK_API_KEY).
 """
 from __future__ import annotations
 
@@ -26,6 +26,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -35,6 +37,39 @@ FIELD_ORDER = [
     "reviewed_at", "review_revision", "screenshot_qa", "legal_approved", "updated_at", "notes",
 ]
 JOB_ID = re.compile(r"ru-[a-f0-9]{24}")
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+class QuotaExhausted(RuntimeError):
+    """The engine refused for account reasons (quota, balance, missing key); retrying now will not help."""
+
+
+def extract_json_object(text: str) -> dict:
+    """Returns the first JSON object in free text that has a "results" key (models may add prose or fences)."""
+    decoder = json.JSONDecoder()
+    for start in (index for index, char in enumerate(text) if char == "{"):
+        try:
+            value, _ = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict) and "results" in value:
+            return value
+    raise ValueError("no JSON object with results in the answer")
+
+
+def answer_problem(answer: dict) -> str | None:
+    """Describes why one result item cannot be used, or None if its fields have the expected types."""
+    if not isinstance(answer.get("translation"), str) or not answer["translation"].strip():
+        return "result item has no translation string"
+    if answer.get("confidence") not in ("high", "medium", "low"):
+        return "result item confidence must be high, medium or low"
+    if not isinstance(answer.get("needs_review"), bool):
+        return "result item has no boolean needs_review"
+    if not isinstance(answer.get("issue_codes", []), (list, type(None))):
+        return "result item issue_codes is not a list"
+    return None
+
+
 ALLOWED_ISSUES = {"ambiguous_context", "terminology", "lore", "ui_length", "grammar", "mechanics"}
 RESULT_SCHEMA = {
     "type": "object",
@@ -306,6 +341,59 @@ class Translator:
         answer = json.loads(last.read_text(encoding="utf-8"))
         return answer["results"]
 
+    def run_model(self, folder: Path, prompt: str, attempt: int) -> list[dict]:
+        engine = self.args.engine
+        if engine == "codex":
+            return self.run_codex(folder, prompt, attempt)
+        prompt = prompt + "\n\nОтветь только JSON-объектом по этой схеме, без пояснений и markdown:\n" + json.dumps(RESULT_SCHEMA, ensure_ascii=False)
+        if engine == "opencode":
+            text = self.run_opencode(folder, prompt, attempt)
+        else:
+            text = self.run_deepseek(folder, prompt, attempt)
+        answer = extract_json_object(text)
+        if not isinstance(answer.get("results"), list):
+            raise ValueError(f"{engine}: answer has no results list (attempt {attempt})")
+        return answer["results"]
+
+    def run_opencode(self, folder: Path, prompt: str, attempt: int) -> str:
+        # The read-only "plan" agent in a private server; the prompt goes in as an attached file.
+        prompt_path = folder / f"opencode-prompt.{attempt}.md"
+        prompt_path.write_text(prompt, encoding="utf-8")
+        log_path = folder / f"opencode.{attempt}.log"
+        command = [self.args.opencode, "run", "--standalone", "--archived", "--agent", "plan",
+                   "-m", self.args.model or "opencode/deepseek-v4.1-flash-free", "-f", str(prompt_path),
+                   "Выполни задание из приложенного файла. Ответь только JSON-объектом {\"results\": [...]}."]
+        # stdin must be closed: with an inherited stdin `opencode run` waits for more input and never answers.
+        completed = subprocess.run(command, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace", timeout=self.args.timeout)
+        output = ANSI.sub("", completed.stdout + "\n" + completed.stderr)
+        log_path.write_text(output, encoding="utf-8")
+        if "usage limit" in output.lower():
+            raise QuotaExhausted("OpenCode: бесплатный лимит модели исчерпан. Продолжите позже или выберите другой движок.")
+        if completed.returncode != 0:
+            raise RuntimeError(f"opencode run failed (exit {completed.returncode}); see {log_path}")
+        return output
+
+    def run_deepseek(self, folder: Path, prompt: str, attempt: int) -> str:
+        key = os.environ.get("DEEPSEEK_API_KEY", "")
+        if not key:
+            raise QuotaExhausted("DeepSeek: не задан ключ DEEPSEEK_API_KEY.")
+        body = json.dumps({"model": self.args.model or "deepseek-chat", "temperature": 0.3, "max_tokens": 8192,
+                           "response_format": {"type": "json_object"},
+                           "messages": [{"role": "user", "content": prompt}]}).encode("utf-8")
+        request = urllib.request.Request("https://api.deepseek.com/chat/completions", data=body, method="POST",
+                                         headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
+        try:
+            with urllib.request.urlopen(request, timeout=self.args.timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            if error.code in (401, 402, 429):
+                raise QuotaExhausted(f"DeepSeek: HTTP {error.code} (ключ, баланс или лимит запросов).") from None
+            raise RuntimeError(f"DeepSeek HTTP {error.code}") from None
+        text = payload["choices"][0]["message"]["content"]
+        (folder / f"deepseek.{attempt}.log").write_text(text, encoding="utf-8")
+        return text
+
     def validate(self, folder: Path, jobs_path: Path, results: list[dict]) -> dict[str, str]:
         """Runs the CLI importer on the chunk and returns {job_id: error} for rejected rows."""
         with tempfile.TemporaryDirectory(dir=folder) as temp:
@@ -350,14 +438,25 @@ class Translator:
         attempt = 0
         while pending and attempt <= self.args.retries:
             attempt += 1
-            log(f"  {folder.name}: Codex, попытка {attempt}, строк {len(pending)}")
-            answers = self.run_codex(folder, self.build_prompt(pending, feedback), attempt)
+            log(f"  {folder.name}: {self.args.engine}, попытка {attempt}, строк {len(pending)}")
+            try:
+                answers = self.run_model(folder, self.build_prompt(pending, feedback), attempt)
+            except (ValueError, KeyError) as error:  # unreadable answer: retry; process/network failures propagate
+                log(f"  {folder.name}: ответ не разобран ({error}); повтор")
+                answers = []
             candidates = []
+            malformed: dict[str, str] = {}
             for answer in answers:
-                job_id = answer.get("job_id")
-                if job_id not in by_id or job_id in accepted or any(c["job_id"] == job_id for c in candidates):
+                job_id = answer.get("job_id") if isinstance(answer, dict) else None
+                if not isinstance(job_id, str) or job_id not in by_id or job_id in accepted \
+                        or any(c["job_id"] == job_id for c in candidates):
                     continue
-                codes = sorted({c for c in answer.get("issue_codes", []) if c in ALLOWED_ISSUES})
+                # One broken item (null, missing field, wrong type) is retried alone instead of failing the chunk.
+                problem = answer_problem(answer)
+                if problem:
+                    malformed[job_id] = problem
+                    continue
+                codes = sorted({c for c in answer.get("issue_codes") or [] if c in ALLOWED_ISSUES})
                 candidates.append({"job_id": job_id, "translation": answer["translation"], "model": self.model_label,
                                    "prompt_version": self.args.prompt_version, "confidence": answer["confidence"],
                                    "needs_review": bool(answer["needs_review"]), "issue_codes": codes})
@@ -367,7 +466,7 @@ class Translator:
                     continue
                 accepted[candidate["job_id"]] = candidate
                 self.cache_put(by_id[candidate["job_id"]], candidate)
-            feedback = dict(rejected)
+            feedback = {**malformed, **rejected}
             pending = [job for job in jobs if job["job_id"] not in accepted]
             for job in pending:
                 feedback.setdefault(job["job_id"], "missing from the previous answer")
@@ -478,7 +577,9 @@ def main() -> None:
     p.add_argument("--glossary", type=Path, required=True)
     p.add_argument("--style", type=Path, required=True)
     p.add_argument("--cache", type=Path, required=True)
+    p.add_argument("--engine", choices=["codex", "opencode", "deepseek"], default="codex")
     p.add_argument("--codex", default=shutil.which("codex") or "codex")
+    p.add_argument("--opencode", default=shutil.which("opencode") or "opencode")
     p.add_argument("--model", default="")
     p.add_argument("--model-label", default="codex")
     p.add_argument("--effort", default="medium")

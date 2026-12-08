@@ -29,7 +29,12 @@ param(
     [string]$LatestPatcherVersion,
     [ValidateRange(1, 64)] [int]$MaxProfiles = 12,
     [switch]$NoPush,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$Json,
+    # Translation engine for Prepare: codex (ChatGPT subscription), opencode (OpenCode CLI, free models by default),
+    # deepseek (DeepSeek API, key in the DEEPSEEK_API_KEY user variable).
+    [ValidateSet('codex', 'opencode', 'deepseek')]
+    [string]$Engine = 'codex'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,6 +78,38 @@ function Build-Tools {
 function RuCli { & $dotnet $cliDll @args; if ($LASTEXITCODE -ne 0) { throw "InvokersRu.Cli $($args[0]) failed ($LASTEXITCODE)" } }
 function RuTool { & $dotnet $toolDll @args; if ($LASTEXITCODE -ne 0) { throw "UpdateReleaseTool $($args[0]) failed ($LASTEXITCODE)" } }
 function RuPy { & python -I -X utf8 $helper @args; if ($LASTEXITCODE -ne 0) { throw "translation_update.py $($args[0]) failed ($LASTEXITCODE)" } }
+function Get-EngineStatus {
+    # What each translation engine needs on this PC. Never prints or returns a key.
+    $result = @{}
+    $codex = Get-Command codex -ErrorAction SilentlyContinue
+    $codexReady = $false; $codexDetail = 'Codex CLI не установлен.'
+    if ($codex) {
+        # codex prints the login state on stderr; under 'Stop' Windows PowerShell 5.1 would turn that into an error.
+        $previousPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { $login = (& $codex.Source login status 2>&1 | Out-String).Trim() } finally { $ErrorActionPreference = $previousPreference }
+        $codexReady = ($LASTEXITCODE -eq 0 -and $login -match 'Logged in')
+        $codexDetail = if ($codexReady) { 'вход выполнен (подписка ChatGPT)' } else { 'нет входа: выполните codex login' }
+    }
+    $result.codex = [ordered]@{ ready = $codexReady; detail = $codexDetail }
+    $opencode = Get-Command opencode -ErrorAction SilentlyContinue
+    $opencodePath = if ($opencode) { $opencode.Source } else { Join-Path $env:LOCALAPPDATA 'Programs\OpenCode\resources\opencode-cli.exe' }
+    $opencodeReady = Test-Path -LiteralPath $opencodePath
+    $freeModels = @()
+    if ($opencodeReady) {
+        $previousPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { $freeModels = @(& $opencodePath models 2>$null | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^opencode/\S+(-free|big-pickle)$' }) }
+        finally { $ErrorActionPreference = $previousPreference }
+    }
+    $result.opencode = [ordered]@{ ready = $opencodeReady; path = $(if ($opencodeReady) { $opencodePath } else { $null }); models = $freeModels
+        detail = $(if ($opencodeReady) { 'установлен; бесплатные модели работают, пока не исчерпан дневной лимит' } else { 'OpenCode не установлен (opencode.ai)' }) }
+    if (-not $env:DEEPSEEK_API_KEY) { $env:DEEPSEEK_API_KEY = [Environment]::GetEnvironmentVariable('DEEPSEEK_API_KEY', 'User') }
+    $deepseekReady = -not [string]::IsNullOrWhiteSpace($env:DEEPSEEK_API_KEY)
+    $result.deepseek = [ordered]@{ ready = $deepseekReady
+        detail = $(if ($deepseekReady) { 'ключ API задан' } else { 'нет ключа API (platform.deepseek.com, платно)' }) }
+    return $result
+}
 function Inspect([string]$Path) { (RuCli inspect $Path) -join "`n" | ConvertFrom-Json }
 
 function Get-Revision([string]$ContentVersion) {
@@ -99,12 +136,36 @@ function Assert-FreeSpace {
 
 function Get-LatestRun {
     if ($Run) { return (Join-Path $runsRoot $Run) }
-    $latest = Get-ChildItem -LiteralPath $runsRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+    $latest = Get-ChildItem -LiteralPath $runsRoot -Directory -ErrorAction SilentlyContinue | Where-Object Name -NotLike 'renew-*' | Sort-Object Name | Select-Object -Last 1
     if (-not $latest) { Stop-WithAdvice 'Подготовленных запусков нет. Сначала выполните Update-Translation.ps1 без параметров.' }
     return $latest.FullName
 }
 
 # ---------------------------------------------------------------- status
+if ($Action -eq 'Status' -and $Json) {
+    # Machine-readable status for the owner control panel (tools/InvokersRu.ControlPanel).
+    Build-Tools
+    $scratch = Join-Path $pipeline ('status-' + [Guid]::NewGuid().ToString('N'))
+    try { $head = Get-Head $scratch } finally { if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force } }
+    $game = [ordered]@{}
+    foreach ($name in @('dl_en_US.bin', 'dl_uk_UA.bin')) {
+        $path = Join-Path $GameLanguageFolder $name
+        $game[$name] = if (Test-Path -LiteralPath $path) { (Inspect $path).content_version } else { $null }
+    }
+    $pending = $null
+    $latest = Get-ChildItem -LiteralPath $runsRoot -Directory -ErrorAction SilentlyContinue | Where-Object Name -NotLike 'renew-*' | Sort-Object Name | Select-Object -Last 1
+    if ($latest -and (Test-Path -LiteralPath (Join-Path $latest.FullName 'release-plan.json'))) {
+        $plan = Read-Json (Join-Path $latest.FullName 'release-plan.json')
+        if (-not $plan.PSObject.Properties['published']) {
+            $pending = [ordered]@{ run = $latest.Name; english_version = $plan.english_version; ukrainian_version = $plan.ukrainian_version
+                translated_ids = $plan.translated_ids; failed_jobs = $plan.failed_jobs; flagged_for_review = $plan.flagged_for_review
+                notes_file = $plan.notes_file }
+        }
+    }
+    [ordered]@{ sequence = $head.sequence; release_id = $head.release_id; record_count = $head.record_count
+        expires_utc = $head.expires_utc; game = $game; pending_run = $pending; engines = (Get-EngineStatus) } | ConvertTo-Json -Depth 5 -Compress
+    exit 0
+}
 if ($Action -eq 'Status') {
     Build-Tools
     $scratch = Join-Path $pipeline ('status-' + [Guid]::NewGuid().ToString('N'))
@@ -266,9 +327,11 @@ if ($Action -eq 'Publish') {
 
 # ================================================================ Prepare
 Assert-FreeSpace
-foreach ($command in @('python', 'codex', 'git')) {
+foreach ($command in @('python', 'git')) {
     if (-not (Get-Command $command -ErrorAction SilentlyContinue)) { Stop-WithAdvice "Не найдена программа $command." }
 }
+$engineStatus = Get-EngineStatus
+if (-not $engineStatus[$Engine].ready) { Stop-WithAdvice "Движок $Engine недоступен: $($engineStatus[$Engine].detail)" }
 foreach ($name in @('dl_en_US.bin', 'dl_uk_UA.bin', 'uk_UA.bin.src')) {
     if (-not (Test-Path -LiteralPath (Join-Path $GameLanguageFolder $name))) {
         Stop-WithAdvice "В папке игры нет $name ($GameLanguageFolder). Запустите игру на английском, потом на украинском, дождитесь главного меню и закройте её."
@@ -364,18 +427,20 @@ if (-not (Test-Path -LiteralPath $chunks)) {
     Say "К переводу: $($chunkInfo.jobs) уникальных текстов, $($chunkInfo.chunks) частей."
 }
 
-# 4. Codex.
-Step 'Перевожу через Codex (можно прервать и запустить снова: готовое сохранится)'
+# 4. Model translation.
+Step "Перевожу через $Engine (можно прервать и запустить снова: готовое сохранится)"
+$modelLabel = $Engine + $(if ($Model) { "-$Model" } elseif ($Engine -eq 'opencode') { '-opencode/deepseek-v4.1-flash-free' } elseif ($Engine -eq 'deepseek') { '-deepseek-chat' } else { '' })
 $translateArgs = @('translate', '--chunks-dir', $chunks, '--catalog', $rebound, '--english', $en, '--dotnet', $dotnet, '--cli-dll', $cliDll,
     '--prompt', (Join-Path $repo 'prompts\translation-update.ru-v5.md'),
     '--glossary', (Join-Path $repo 'localization\glossary.ru.json'),
     '--style', (Join-Path $repo 'localization\style-guide.ru.md'),
     '--cache', (Join-Path $pipeline 'codex-cache.jsonl'),
-    '--effort', $Effort, '--parallel', $Parallel, '--model-label', ($(if ($Model) { "codex-$Model" } else { 'codex' })))
+    '--effort', $Effort, '--parallel', $Parallel, '--model-label', $modelLabel, '--engine', $Engine)
 if ($Model) { $translateArgs += @('--model', $Model) }
+if ($Engine -eq 'opencode') { $translateArgs += @('--opencode', $engineStatus.opencode.path) }
 if ($LimitChunks -gt 0) { $translateArgs += @('--limit', $LimitChunks) }
 & python -I -X utf8 $helper @translateArgs
-if ($LASTEXITCODE -ne 0) { Stop-WithAdvice 'Часть переводов не завершилась (сеть или лимит Codex). Запустите скрипт ещё раз — продолжит с места остановки.' }
+if ($LASTEXITCODE -ne 0) { Stop-WithAdvice "Часть переводов не завершилась (сеть или лимит $Engine, причина выше). Запустите ещё раз, можно с другим движком: готовое сохранится." }
 if ($LimitChunks -gt 0) { Say "Тестовый режим -LimitChunks: дальше не иду."; exit 0 }
 $translated = Read-Json (Join-Path $chunks 'translate-summary.json')
 

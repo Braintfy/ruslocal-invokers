@@ -180,7 +180,7 @@ Assert-NoReparseComponents -Path $outputCandidate -Boundary $workRoot -Label 'Ou
 [IO.Directory]::CreateDirectory($outputCandidate) | Out-Null
 Assert-NoReparseComponents -Path $outputCandidate -Boundary $workRoot -Label 'Created OutputDirectory'
 
-$dotnetCandidate = Join-Path $repoRoot 'work\dotnet-10\dotnet.exe'
+$dotnetCandidate = Join-Path $repoRoot 'work\dotnet-sdk-10.0.302\dotnet.exe'
 if (-not [string]::IsNullOrWhiteSpace($DotNetPath)) {
     $dotnet = Get-RegularFile -Path $DotNetPath -Label '.NET host'
 }
